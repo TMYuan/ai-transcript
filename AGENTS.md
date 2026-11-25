@@ -1,10 +1,15 @@
 <!-- ruff-claude-hook-start -->
 
-# Ruff Hook - Instructions for Claude
+# Ruff Hook - Instructions for Coding Agents
 
 ## Automatic Code Quality Workflow
 
 This project has an automated ruff workflow that runs **after you edit or create any Python file**.
+
+**Which agents get the hook:** it is a Claude Code `PostToolUse` hook (`.claude/settings.json`
+runs `ruff-claude-hook`). Other agents (Codex, etc.) don't get it: after editing a Python file,
+run `uv run ruff check --fix <file> && uv run ruff format <file> && uv run ruff check <file>`
+yourself and apply the same rules below to its output.
 
 ### How It Works
 
