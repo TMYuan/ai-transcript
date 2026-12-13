@@ -10,7 +10,6 @@ from unittest.mock import patch
 import pytest
 
 from aitranscript.core.transcriber import TranscriptionError
-from aitranscript.core.vad_processor import VADProcessingError
 from aitranscript.models.config import ASRConfig, PipelineConfig, VADConfig
 from aitranscript.pipeline.transcription_pipeline import (
     PipelineResult,
@@ -64,7 +63,6 @@ class TestTranscriptionPipeline:
         pipeline = TranscriptionPipeline()
         assert pipeline.config is not None
         assert isinstance(pipeline.config, PipelineConfig)
-        assert pipeline.config.extract_audio is True
         assert pipeline.config.output_format == "srt"
 
     def test_pipeline_initialization_custom_config(self):
@@ -218,33 +216,16 @@ class TestPipelineErrorHandling:
             if existing_file.exists():
                 existing_file.unlink()
 
-    def test_process_vad_failure_cleanup(self, sample_audio_wav, tmp_output_dir):
-        """Should cleanup temp files when VAD fails"""
-        pipeline = TranscriptionPipeline()
-        output_path = tmp_output_dir / "output.srt"
-
-        with patch(
-            "aitranscript.pipeline.transcription_pipeline.VADProcessor"
-        ) as mock_vad:
-            mock_vad.return_value.process.side_effect = VADProcessingError("VAD failed")
-
-            result = pipeline.process(sample_audio_wav, output_path)
-
-            assert result.success is False
-            assert "VAD" in result.error or "failed" in result.error.lower()
-
-    def test_process_transcription_failure_cleanup(
-        self, sample_audio_wav, tmp_output_dir
-    ):
-        """Should cleanup temp files when transcription fails"""
+    def test_process_transcription_failure(self, sample_audio_wav, tmp_output_dir):
+        """Should report the error when transcription fails"""
         pipeline = TranscriptionPipeline()
         output_path = tmp_output_dir / "output.srt"
 
         with patch(
             "aitranscript.pipeline.transcription_pipeline.Transcriber"
         ) as mock_transcriber:
-            mock_transcriber.return_value.transcribe_segments.side_effect = (
-                TranscriptionError("Transcription failed")
+            mock_transcriber.return_value.transcribe.side_effect = TranscriptionError(
+                "Transcription failed"
             )
 
             result = pipeline.process(sample_audio_wav, output_path)
@@ -263,40 +244,6 @@ class TestPipelineErrorHandling:
 
         assert result.success is True
         assert Path(output_path).exists()
-
-    def test_process_cleans_up_temp_audio(self, tmp_output_dir):
-        """Should cleanup temporary audio files after processing video"""
-        import shutil
-        from pathlib import Path
-
-        # Create a mock video file (copy the sample audio as a .mp4)
-        mock_video = tmp_output_dir / "test_video.mp4"
-        sample_wav = Path("tests/data/sample_audio.wav")
-        if sample_wav.exists():
-            shutil.copy(sample_wav, mock_video)
-        else:
-            # Create a minimal valid file if sample doesn't exist
-            mock_video.write_bytes(b"fake video data")
-
-        pipeline = TranscriptionPipeline(
-            PipelineConfig(asr=ASRConfig(model_size="tiny", device="cpu"))
-        )
-        output_path = tmp_output_dir / "output.srt"
-
-        # Get temp file pattern before processing
-        import glob
-
-        temp_files_before = set(glob.glob("temp_audio*.wav"))
-
-        # Process the video
-        pipeline.process(mock_video, output_path)
-
-        # Get temp files after processing
-        temp_files_after = set(glob.glob("temp_audio*.wav"))
-
-        # Should not have created any lingering temp files
-        new_temp_files = temp_files_after - temp_files_before
-        assert len(new_temp_files) == 0, f"Temp files not cleaned up: {new_temp_files}"
 
 
 # ============================================================================

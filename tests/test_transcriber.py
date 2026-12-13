@@ -1,16 +1,21 @@
 """Tests for speech transcription using Faster-Whisper"""
 
+from unittest.mock import patch
+
 import pytest
 import torch
+from faster_whisper.transcribe import Word
+from pydub import AudioSegment
 
 from aitranscript.core.transcriber import (
     ModelManager,
     Transcriber,
     TranscriptionError,
     detect_device,
+    merge_into_clips,
+    trim_to_speech,
 )
 from aitranscript.models.config import ASRConfig
-from aitranscript.models.segment import SpeechSegment, TranscriptSegment
 
 
 class TestDetectDevice:
@@ -81,6 +86,12 @@ class TestModelManager:
         assert model1 is not model2
 
 
+@pytest.fixture
+def cpu_transcriber() -> Transcriber:
+    """Transcriber with the smallest model"""
+    return Transcriber(ASRConfig(model_size="tiny", device="cpu"))
+
+
 class TestTranscriber:
     """Test suite for Transcriber class"""
 
@@ -88,8 +99,7 @@ class TestTranscriber:
         """Test initialization with default ASRConfig"""
         transcriber = Transcriber()
 
-        # Default ASRConfig uses medium model
-        assert transcriber.config.model_size == "medium"
+        assert transcriber.config.model_size == "turbo"
         assert transcriber.config.device in ["cpu", "cuda"]
         assert transcriber.config.beam_size == 5
         assert transcriber.model is not None
@@ -123,262 +133,111 @@ class TestTranscriber:
         # Should either use CUDA or fallback to CPU
         assert transcriber.config.device in ["cpu", "cuda"]
 
-    def test_transcribe_segment_basic(self, sample_audio_wav):
-        """Test transcribing a single speech segment"""
-        config = ASRConfig(model_size="tiny", device="cpu", compute_type="int8")
-        transcriber = Transcriber(config)
+    def test_transcribe_missing_file(self, cpu_transcriber):
+        """Test error handling for a file that doesn't exist"""
+        with pytest.raises(TranscriptionError, match="not found"):
+            cpu_transcriber.transcribe("nonexistent.wav")
 
-        segment = SpeechSegment(start=0.0, end=3.0)
-
-        result = transcriber.transcribe_segment(sample_audio_wav, segment)
-
-        assert isinstance(result, TranscriptSegment)
-        assert result.start == segment.start
-        assert result.end == segment.end
-        assert isinstance(result.text, str)
-
-    def test_transcribe_segment_preserves_timing(self, sample_audio_wav):
-        """Test that transcription preserves original segment timing"""
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
-
-        segment = SpeechSegment(start=0.5, end=2.5)
-
-        result = transcriber.transcribe_segment(sample_audio_wav, segment)
-
-        assert result.start == 0.5
-        assert result.end == 2.5
-        assert result.duration == 2.0
-
-    def test_transcribe_segment_invalid_audio(self):
-        """Test error handling for invalid audio file"""
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
-
-        segment = SpeechSegment(start=0.0, end=1.0)
-
-        with pytest.raises(TranscriptionError, match="not found|does not exist"):
-            transcriber.transcribe_segment("nonexistent.wav", segment)
-
-    def test_transcribe_segment_cuda_error(self, sample_audio_wav):
-        """Test error handling for CUDA/GPU errors"""
-        from unittest.mock import patch
-
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
-
-        segment = SpeechSegment(start=0.0, end=1.0)
-
-        # Mock the model.transcribe to raise a RuntimeError with CUDA message
-        with patch.object(
-            transcriber.model, "transcribe", side_effect=RuntimeError("CUDA error")
-        ):
-            with pytest.raises(
-                TranscriptionError, match="GPU/CUDA error.*--device cpu"
-            ):
-                transcriber.transcribe_segment(sample_audio_wav, segment)
-
-    def test_transcribe_segments_list(self, sample_audio_wav, mock_vad_segments):
-        """Test transcribing multiple segments"""
-        config = ASRConfig(model_size="tiny", device="cpu", compute_type="int8")
-        transcriber = Transcriber(config)
-
-        # Use smaller subset for speed
-        segments = mock_vad_segments[:2]
-
-        results = transcriber.transcribe_segments(sample_audio_wav, segments)
-
-        assert isinstance(results, list)
-        assert len(results) == len(segments)
-        assert all(isinstance(r, TranscriptSegment) for r in results)
-
-    def test_transcribe_segments_preserves_order(
-        self, sample_audio_wav, mock_vad_segments
-    ):
-        """Test that segment order is preserved"""
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
-
-        segments = mock_vad_segments[:2]
-
-        results = transcriber.transcribe_segments(sample_audio_wav, segments)
-
-        # Check order preserved
-        for orig, result in zip(segments, results):
-            assert result.start == orig.start
-            assert result.end == orig.end
-
-    def test_transcribe_empty_segment_list(self, sample_audio_wav):
-        """Test handling of empty segment list"""
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
-
-        results = transcriber.transcribe_segments(sample_audio_wav, [])
-
-        assert isinstance(results, list)
-        assert len(results) == 0
-
-    @pytest.mark.slow
-    def test_transcribe_segments_batch_processing(self, sample_audio_wav):
-        """Test batch processing with many segments"""
-        config = ASRConfig(model_size="tiny", device="cpu", compute_type="int8")
-        transcriber = Transcriber(config)
-
-        # Create many small segments
-        segments = [
-            SpeechSegment(start=i * 0.5, end=(i + 1) * 0.5)
-            for i in range(10)  # 10 segments for speed
-        ]
-
-        results = transcriber.transcribe_segments(sample_audio_wav, segments)
-
-        assert len(results) == len(segments)
-        assert all(isinstance(r, TranscriptSegment) for r in results)
-
-    @pytest.mark.skipif(
-        not torch.cuda.is_available(),
-        reason="Requires CUDA GPU",
-    )
-    def test_gpu_transcription_works(self, sample_audio_wav):
-        """Test that GPU transcription works (even on older GPUs like GTX 1080)
-
-        This test verifies that GPU transcription works on compute capability 6.x GPUs,
-        even though ctranslate2 officially requires 7.0+. In practice, it often works.
-
-        Note: sample_audio_wav is a synthetic tone, not real speech, so may return
-        "[no speech]" - the important part is that GPU inference doesn't crash.
-        """
-        config = ASRConfig(model_size="tiny", device="cuda", compute_type="int8")
-        transcriber = Transcriber(config)
-
-        segment = SpeechSegment(start=0.0, end=2.0)
-
-        # This should work even on sm_61 (GTX 1080) despite warnings
-        result = transcriber.transcribe_segment(sample_audio_wav, segment)
-
-        # Verify it returns a valid result (GPU inference worked)
-        assert isinstance(result, TranscriptSegment)
-        assert result.start == 0.0
-        assert result.end == 2.0
-        assert len(result.text) > 0
-        # Text can be "[no speech]" for synthetic audio - that's OK
-
-    @pytest.mark.skipif(
-        not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] < 7,
-        reason="Requires CUDA with compute capability ≥7.0 (ctranslate2 limitation)",
-    )
-    def test_gpu_memory_cleanup(self, sample_audio_wav):
-        """Test that GPU memory is cleaned up after transcription
-
-        Note: ctranslate2 (faster-whisper backend) requires sm_70+ GPUs.
-        Older GPUs like GTX 1080 (sm_61) should use CPU transcription.
-        """
-        config = ASRConfig(model_size="tiny", device="cuda", compute_type="int8")
-        transcriber = Transcriber(config)
-
-        segment = SpeechSegment(start=0.0, end=1.0)
-
-        # Get initial memory
-        torch.cuda.synchronize()
-        initial_memory = torch.cuda.memory_allocated()
-
-        # Transcribe
-        _ = transcriber.transcribe_segment(sample_audio_wav, segment)
-
-        # Force cleanup
-        torch.cuda.synchronize()
-        torch.cuda.empty_cache()
-
-        # Memory should not increase significantly
-        final_memory = torch.cuda.memory_allocated()
-        # Allow some overhead but should be roughly same
-        assert final_memory <= initial_memory * 1.5
-
-    def test_transcribe_with_corrupted_audio(self, tmp_path):
-        """Test handling of corrupted audio file"""
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
-
-        # Create corrupted audio file
+    def test_transcribe_corrupted_file(self, cpu_transcriber, tmp_path):
+        """Test error handling for a file that is not audio"""
         corrupted = tmp_path / "corrupted.wav"
         corrupted.write_bytes(b"not a wav file")
 
-        segment = SpeechSegment(start=0.0, end=1.0)
-
         with pytest.raises(TranscriptionError):
-            transcriber.transcribe_segment(corrupted, segment)
+            cpu_transcriber.transcribe(corrupted)
 
-    def test_transcribe_segment_empty_audio(self, tmp_path):
-        """Test transcription of silent/empty segment"""
-        from pydub import AudioSegment
-
-        # Create 1 second of silence
-        silence = AudioSegment.silent(duration=1000, frame_rate=16000)
+    def test_transcribe_silence_gives_no_lines(self, cpu_transcriber, tmp_path):
+        """Test that a file without speech gives an empty result"""
         silent_file = tmp_path / "silence.wav"
-        silence.export(str(silent_file), format="wav")
+        AudioSegment.silent(duration=1000, frame_rate=16000).export(
+            str(silent_file), format="wav"
+        )
 
-        config = ASRConfig(model_size="tiny", device="cpu")
-        transcriber = Transcriber(config)
+        result = cpu_transcriber.transcribe(silent_file)
 
-        segment = SpeechSegment(start=0.0, end=1.0)
+        assert result.segments == []
+        assert result.speech_seconds == 0.0
 
-        result = transcriber.transcribe_segment(silent_file, segment)
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("CUDA failed with error out of memory", "--batch-size"),
+            ("CUDA error", "GPU/CUDA error.*--device cpu"),
+            ("something else", "Transcription failed"),
+        ],
+    )
+    def test_transcribe_runtime_errors(
+        self, cpu_transcriber, sample_audio_wav, message, expected
+    ):
+        """Test that GPU errors explain what the user can change"""
+        with (
+            patch.object(cpu_transcriber, "_detect_speech", return_value=[(0.0, 1.0)]),
+            patch.object(
+                cpu_transcriber.model, "transcribe", side_effect=RuntimeError(message)
+            ),
+            pytest.raises(TranscriptionError, match=expected),
+        ):
+            cpu_transcriber.transcribe(sample_audio_wav)
 
-        # Should return TranscriptSegment with placeholder for no speech
-        assert isinstance(result, TranscriptSegment)
-        assert result.start == 0.0
-        assert result.end == 1.0
-        # Placeholder text for segments with no detected speech
-        assert result.text == "[no speech]"
+    def test_transcribe_runs_model_on_audio(self, cpu_transcriber, sample_audio_wav):
+        """Test a full model run on the CPU"""
+        self._check_model_run(cpu_transcriber, sample_audio_wav)
+
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA GPU")
+    def test_gpu_transcription_works(self, sample_audio_wav):
+        """Test a full model run on the GPU (int8 also works on a GTX 1080)"""
+        transcriber = Transcriber(ASRConfig(model_size="tiny", device="cuda"))
+        self._check_model_run(transcriber, sample_audio_wav)
+
+    @staticmethod
+    def _check_model_run(transcriber, audio):
+        """Run the model on a tone, which the speech detection would skip"""
+        with patch.object(transcriber, "_detect_speech", return_value=[(0.0, 3.0)]):
+            result = transcriber.transcribe(audio)
+
+        assert result.speech_seconds == 3.0
+        assert result.language
+        assert all(0 <= line.start < line.end for line in result.segments)
 
 
-class TestTranscriberIntegration:
-    """Integration tests with audio extraction and VAD"""
+class TestMergeIntoClips:
+    """Test merging of speech ranges"""
 
-    def test_transcriber_after_vad(self, sample_speech_audio):
-        """Test transcriber with VAD-generated segments"""
-        from aitranscript.core.vad_processor import VADProcessor
+    def test_no_speech(self):
+        assert merge_into_clips([]) == []
 
-        # Generate speech segments with VAD
-        vad = VADProcessor()
-        segments = vad.process(sample_speech_audio)
+    def test_keeps_silence_between_merged_ranges(self):
+        assert merge_into_clips([(1.0, 2.0), (9.0, 12.0)]) == [(1.0, 12.0)]
 
-        # Transcribe segments (if any detected)
-        if segments:
-            config = ASRConfig(model_size="tiny", device="cpu", compute_type="int8")
-            transcriber = Transcriber(config)
+    def test_starts_new_clip_at_the_limit(self):
+        speech = [(0.0, 10.0), (15.0, 30.0), (31.0, 40.0)]
+        assert merge_into_clips(speech) == [(0.0, 30.0), (31.0, 40.0)]
 
-            results = transcriber.transcribe_segments(sample_speech_audio, segments)
+    def test_single_range_is_unchanged(self):
+        assert merge_into_clips([(5.0, 35.0)]) == [(5.0, 35.0)]
 
-            assert len(results) == len(segments)
-            assert all(isinstance(r, TranscriptSegment) for r in results)
 
-    def test_end_to_end_extract_vad_transcribe(self, tmp_path):
-        """Test full pipeline: extract → VAD → transcribe"""
-        from pydub.generators import Sine
+class TestTrimToSpeech:
+    """Test removal of silence from word times"""
 
-        from aitranscript.core.audio_extractor import AudioExtractor
-        from aitranscript.core.vad_processor import VADProcessor
+    SPEECH = [(0.0, 4.0), (10.0, 12.0)]
 
-        # Create test audio
-        tone = Sine(300).to_audio_segment(duration=2000)
-        tone = tone.set_frame_rate(44100)
-        input_file = tmp_path / "input.wav"
-        tone.export(str(input_file), format="wav")
+    @pytest.mark.parametrize(
+        ("word", "expected"),
+        [
+            ((1.0, 1.5), (1.0, 1.5)),  # inside speech
+            ((3.0, 9.5), (3.0, 4.0)),  # stretched into the pause after it
+            ((5.0, 11.0), (10.0, 11.0)),  # stretched into the pause before it
+            ((3.8, 11.0), (10.0, 11.0)),  # over the pause: keep the larger part
+            ((6.0, 7.0), (6.0, 7.0)),  # no speech detected here
+            ((13.0, 14.0), (13.0, 14.0)),  # after the last speech
+        ],
+    )
+    def test_word_times(self, word, expected):
+        (trimmed,) = trim_to_speech([Word(*word, " hi", 0.9)], self.SPEECH)
+        assert (trimmed.start, trimmed.end) == expected
 
-        # Extract audio
-        extractor = AudioExtractor()
-        extracted = extractor.extract(input_file, tmp_path / "extracted.wav")
-
-        # VAD
-        vad = VADProcessor()
-        segments = vad.process(extracted)
-
-        # Transcribe (if segments detected)
-        if segments:
-            config = ASRConfig(model_size="tiny", device="cpu", compute_type="int8")
-            transcriber = Transcriber(config)
-            results = transcriber.transcribe_segments(extracted, segments)
-
-            assert isinstance(results, list)
-            assert all(isinstance(r, TranscriptSegment) for r in results)
+    def test_words_in_several_ranges(self):
+        words = [Word(3.0, 9.0, " one", 0.9), Word(9.0, 11.0, " two", 0.9)]
+        trimmed = trim_to_speech(words, self.SPEECH)
+        assert [(w.start, w.end) for w in trimmed] == [(3.0, 4.0), (10.0, 11.0)]

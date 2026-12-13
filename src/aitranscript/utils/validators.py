@@ -1,14 +1,10 @@
 """Input/output validation utilities for pipeline processing
 
-Provides validation functions for file paths, formats, and directory management.
+Provides validation functions for file paths and directory management.
 """
 
 from pathlib import Path
 from typing import Union
-
-# Supported file formats
-VIDEO_FORMATS = ["mp4", "mkv", "avi", "mov", "flv", "wmv"]
-AUDIO_FORMATS = ["mp3", "wav", "flac", "aac", "m4a", "ogg"]
 
 
 class ValidationError(Exception):
@@ -71,80 +67,6 @@ def validate_output_path(
         path.parent.mkdir(parents=True, exist_ok=True)
 
     return path
-
-
-def validate_file_format(path: str, allowed: list[str]) -> bool:
-    """Check if file extension is in allowed list
-
-    Args:
-        path: File path to check
-        allowed: List of allowed format types ("video", "audio")
-
-    Returns:
-        bool: True if format is valid
-
-    Raises:
-        ValidationError: If file extension is not supported
-
-    Example:
-        >>> validate_file_format("video.mp4", ["video"])
-        True
-        >>> validate_file_format("doc.txt", ["video", "audio"])
-        ValidationError: Unsupported format: .txt
-    """
-    ext = Path(path).suffix.lower().lstrip(".")
-
-    if "video" in allowed and ext in VIDEO_FORMATS:
-        return True
-
-    if "audio" in allowed and ext in AUDIO_FORMATS:
-        return True
-
-    raise ValidationError(f"Unsupported format: .{ext}")
-
-
-def is_video_file(path: Union[str, Path]) -> bool:
-    """Check if file is a video
-
-    Args:
-        path: File path to check
-
-    Returns:
-        bool: True if file has a video extension, False otherwise
-
-    Example:
-        >>> is_video_file("movie.mp4")
-        True
-        >>> is_video_file("audio.mp3")
-        False
-    """
-    try:
-        validate_file_format(str(path), ["video"])
-        return True
-    except ValidationError:
-        return False
-
-
-def is_audio_file(path: Union[str, Path]) -> bool:
-    """Check if file is audio
-
-    Args:
-        path: File path to check
-
-    Returns:
-        bool: True if file has an audio extension, False otherwise
-
-    Example:
-        >>> is_audio_file("music.mp3")
-        True
-        >>> is_audio_file("video.mp4")
-        False
-    """
-    try:
-        validate_file_format(str(path), ["audio"])
-        return True
-    except ValidationError:
-        return False
 
 
 def ensure_directory(path: Union[str, Path]) -> Path:

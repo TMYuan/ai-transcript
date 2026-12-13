@@ -1,6 +1,9 @@
 """Configuration data models for transcription pipeline"""
 
 from dataclasses import dataclass, field
+from typing import Optional
+
+MODEL_SIZES = ["tiny", "base", "small", "medium", "large", "turbo"]
 
 
 @dataclass
@@ -9,8 +12,7 @@ class VADConfig:
 
     Attributes:
         min_speech_duration_ms: Minimum speech duration to keep (filters short sounds)
-        max_pause_duration_ms: Maximum pause duration within same segment
-        max_segment_duration_s: Maximum segment duration to prevent long subtitles
+        max_pause_duration_ms: Maximum pause duration within same speech range
         threshold: VAD confidence threshold (0.0 to 1.0)
 
     Example:
@@ -22,7 +24,6 @@ class VADConfig:
 
     min_speech_duration_ms: int = 250
     max_pause_duration_ms: int = 300
-    max_segment_duration_s: float = 6.0
     threshold: float = 0.5
 
     def __post_init__(self):
@@ -35,8 +36,6 @@ class VADConfig:
             raise ValueError("min_speech_duration_ms must be positive")
         if self.max_pause_duration_ms <= 0:
             raise ValueError("max_pause_duration_ms must be positive")
-        if self.max_segment_duration_s <= 0:
-            raise ValueError("max_segment_duration_s must be positive")
         if not 0.0 <= self.threshold <= 1.0:
             raise ValueError("threshold must be between 0 and 1")
 
@@ -46,26 +45,28 @@ class ASRConfig:
     """Configuration for Automatic Speech Recognition (Whisper)
 
     Attributes:
-        model_size: Whisper model size (tiny, base, small, medium, large)
+        model_size: Whisper model size (tiny, base, small, medium, large, turbo)
         device: Compute device ('cuda' or 'cpu')
         compute_type: Precision type ('float16' for GPU, 'int8' for CPU)
-        language: Target language code (e.g., 'en', 'zh')
+        language: Spoken language code (e.g., 'en', 'zh'), or None to detect it
         beam_size: Beam search width for decoding
+        batch_size: Audio chunks transcribed at the same time
 
     Example:
         >>> config = ASRConfig()
         >>> config.model_size
-        'medium'
+        'turbo'
         >>> cpu_config = ASRConfig(device='cpu')
         >>> cpu_config.compute_type  # Auto-configured to int8
         'int8'
     """
 
-    model_size: str = "medium"
+    model_size: str = "turbo"
     device: str = "cuda"
     compute_type: str = "int8"  # Default to int8 (works on all GPUs, including sm_61)
-    language: str = "en"
+    language: Optional[str] = None
     beam_size: int = 5
+    batch_size: int = 4
 
     def __post_init__(self):
         """Validate and auto-configure parameters
@@ -82,17 +83,45 @@ class ASRConfig:
             raise ValueError("device must be 'cuda' or 'cpu'")
 
         # Validate model_size
-        valid_sizes = ["tiny", "base", "small", "medium", "large"]
-        if self.model_size not in valid_sizes:
-            raise ValueError(f"model_size must be one of: {', '.join(valid_sizes)}")
+        if self.model_size not in MODEL_SIZES:
+            raise ValueError(f"model_size must be one of: {', '.join(MODEL_SIZES)}")
 
         # Validate beam_size
         if self.beam_size < 1:
             raise ValueError("beam_size must be at least 1")
 
+        if self.batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+
         # Auto-configure compute_type for CPU
         if self.device == "cpu" and self.compute_type != "int8":
             self.compute_type = "int8"
+
+
+@dataclass
+class SubtitleConfig:
+    """Limits for one subtitle line
+
+    Attributes:
+        max_duration_s: Maximum time on screen
+        max_width: Maximum columns, where a CJK character takes two (84 is two
+            rows of 42)
+        max_gap_s: A pause of at least this length starts a new line
+    """
+
+    max_duration_s: float = 6.0
+    max_width: int = 84
+    max_gap_s: float = 1.0
+
+    def __post_init__(self):
+        """Validate configuration parameters
+
+        Raises:
+            ValueError: If any parameter is not positive
+        """
+        for name in ("max_duration_s", "max_width", "max_gap_s"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be positive")
 
 
 @dataclass
@@ -102,7 +131,7 @@ class PipelineConfig:
     Attributes:
         vad: Voice Activity Detection configuration
         asr: Automatic Speech Recognition configuration
-        extract_audio: Whether to extract audio from video files
+        subtitle: Subtitle line limits
         output_format: Subtitle output format ('srt' or 'vtt')
 
     Example:
@@ -110,7 +139,7 @@ class PipelineConfig:
         >>> config.vad.min_speech_duration_ms
         250
         >>> config.asr.model_size
-        'medium'
+        'turbo'
         >>> custom_config = PipelineConfig(
         ...     vad=VADConfig(min_speech_duration_ms=500),
         ...     asr=ASRConfig(device='cpu'),
@@ -120,7 +149,7 @@ class PipelineConfig:
 
     vad: VADConfig = field(default_factory=VADConfig)
     asr: ASRConfig = field(default_factory=ASRConfig)
-    extract_audio: bool = True
+    subtitle: SubtitleConfig = field(default_factory=SubtitleConfig)
     output_format: str = "srt"
 
     def __post_init__(self):

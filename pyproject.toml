@@ -4,12 +4,9 @@ version = "0.1.0"
 description = "AI-powered video transcription with Whisper and VAD"
 requires-python = ">=3.9"
 dependencies = [
-    "faster-whisper>=1.0.0",
+    "faster-whisper>=1.2.1",
     "torch<=2.7.1",
-    "torchaudio>=2.0.0",
-    "pydub>=0.25.1",
     "numpy>=1.24.0",
-    "silero-vad>=5.0.0",
     "srt>=3.5.0",
     "click>=8.1.0",
     "rich>=13.0.0",
@@ -22,6 +19,7 @@ dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
     "pytest-mock>=3.12.0",
+    "pydub>=0.25.1",
 ]
 
 [project.scripts]

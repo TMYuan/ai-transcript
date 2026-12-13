@@ -7,13 +7,13 @@ Generate high-quality subtitles from video or audio files using OpenAI's Whisper
 ## Features
 
 - **🎯 High Accuracy**: Combines Silero VAD + Faster-Whisper for precise speech detection and transcription
-- **⚡ GPU Accelerated**: CUDA support with 2.8x faster processing (GTX 1080 tested)
+- **💬 Readable Lines**: Subtitles end at sentences or pauses, not in the middle of a phrase
+- **⚡ GPU Accelerated**: A 96-minute film takes about 2 minutes on a GTX 1080, with about 3 GB of GPU memory
 - **📝 Multiple Formats**: Export to SRT or VTT subtitle formats
 - **🎬 Video & Audio**: Supports MP4, AVI, MKV, MOV, WAV, MP3, FLAC, and more
-- **🛠️ Flexible Models**: Choose from tiny to large Whisper models based on accuracy/speed needs
-- **🌍 Multi-language**: Supports 99+ languages including English, Chinese, Spanish, French, etc.
+- **🛠️ Flexible Models**: Choose from tiny to large Whisper models, or turbo (default) for the best balance
+- **🌍 Multi-language**: Detects the spoken language, with support for 99+ languages
 - **💻 Clean CLI**: Professional command-line interface with progress indicators
-- **🧪 Well Tested**: 206 tests with comprehensive coverage
 
 ## Installation
 
@@ -21,7 +21,6 @@ Generate high-quality subtitles from video or audio files using OpenAI's Whisper
 
 - Python 3.9 or higher
 - [uv](https://github.com/astral-sh/uv) (recommended) or pip
-- FFmpeg (for video processing)
 - CUDA-capable GPU (optional, for acceleration)
 
 ### Install with uv (Recommended)
@@ -33,12 +32,6 @@ cd ai-transcript
 
 # Install dependencies
 uv sync
-
-# Install FFmpeg (if not already installed)
-# Ubuntu/Debian:
-sudo apt install ffmpeg
-# macOS:
-brew install ffmpeg
 ```
 
 ### Install with pip
@@ -52,16 +45,16 @@ pip install -e .
 ## Quick Start
 
 ```bash
-# Basic usage (auto-detects GPU)
+# Basic usage (detects GPU and spoken language)
 uv run aitranscript transcribe video.mp4
 
 # Specify model size and device
-uv run aitranscript transcribe video.mp4 --model medium --device cuda
+uv run aitranscript transcribe video.mp4 --model large --device cuda
 
 # Generate VTT format with custom output
 uv run aitranscript transcribe audio.wav --format vtt -o subtitles.vtt
 
-# Transcribe in Chinese
+# Set the spoken language when detection is wrong
 uv run aitranscript transcribe video.mp4 --language zh
 ```
 
@@ -78,10 +71,11 @@ uv run aitranscript transcribe [OPTIONS] INPUT_FILE
 | Option | Description | Default |
 |--------|-------------|---------|
 | `-o, --output PATH` | Output subtitle file path | Auto-generated |
-| `--model MODEL` | Whisper model size: tiny, base, small, medium, large | medium |
+| `--model MODEL` | Whisper model size: tiny, base, small, medium, large, turbo | turbo |
 | `--device DEVICE` | Compute device: cuda, cpu | cuda |
 | `--format FORMAT` | Subtitle format: srt, vtt | srt |
-| `--language CODE` | Language code (en, zh, es, fr, etc.) | en |
+| `--language CODE` | Spoken language code (en, zh, es, fr, etc.) | Detected |
+| `--batch-size N` | Audio chunks processed at once; use less if GPU memory runs out | 4 |
 | `-q, --quiet` | Minimal output (no progress bars) | - |
 | `-v, --verbose` | Detailed logging for debugging | - |
 
@@ -119,6 +113,8 @@ uv run aitranscript --version
 **Video:** MP4, AVI, MKV, MOV, FLV, WMV, WebM
 **Audio:** WAV, MP3, FLAC, AAC, OGG, M4A
 
+Other formats work too if FFmpeg's libraries can read them (they are included).
+
 ## Project Structure
 
 ```
@@ -127,20 +123,18 @@ ai-transcript/
 │   ├── cli/
 │   │   └── main.py              # Click-based CLI interface
 │   ├── core/
-│   │   ├── audio_extractor.py   # Video → Audio extraction
-│   │   ├── transcriber.py       # Whisper transcription
-│   │   ├── vad_processor.py     # Speech detection with Silero VAD
+│   │   ├── transcriber.py       # Speech detection and batched Whisper transcription
+│   │   ├── subtitle_lines.py    # Timed words → subtitle lines
 │   │   └── subtitle_generator.py # SRT/VTT generation
 │   ├── models/
 │   │   ├── config.py            # Configuration dataclasses
-│   │   └── segment.py           # Speech/Transcript segments
+│   │   └── segment.py           # Transcript segments
 │   ├── pipeline/
 │   │   └── transcription_pipeline.py # End-to-end orchestration
 │   └── utils/
-│       ├── file_utils.py        # File operations
 │       ├── validators.py        # Input/output validation
 │       └── logger.py            # Centralized logging
-├── tests/                       # Comprehensive test suite (206 tests)
+├── tests/                       # Test suite
 ├── pyproject.toml               # Project configuration
 └── README.md                    # This file
 ```

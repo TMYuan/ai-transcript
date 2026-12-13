@@ -2,43 +2,7 @@
 
 import pytest
 
-from aitranscript.models.segment import SpeechSegment, TranscriptSegment
-
-
-class TestSpeechSegment:
-    """Test suite for SpeechSegment dataclass"""
-
-    def test_speech_segment_creation(self):
-        """Verify SpeechSegment initialization with valid data"""
-        segment = SpeechSegment(start=0.0, end=2.5)
-        assert segment.start == 0.0
-        assert segment.end == 2.5
-
-    def test_speech_segment_duration(self):
-        """Test duration calculation (end - start)"""
-        segment = SpeechSegment(start=1.0, end=4.5)
-        assert segment.duration == 3.5
-
-    def test_speech_segment_validation_negative_start(self):
-        """Test that negative start time raises ValueError"""
-        with pytest.raises(ValueError, match="start time must be non-negative"):
-            SpeechSegment(start=-1.0, end=2.0)
-
-    def test_speech_segment_validation_start_after_end(self):
-        """Test that start > end raises ValueError"""
-        with pytest.raises(ValueError, match="start time must be before end time"):
-            SpeechSegment(start=5.0, end=2.0)
-
-    def test_speech_segment_validation_equal_times(self):
-        """Test that start == end raises ValueError"""
-        with pytest.raises(ValueError, match="start time must be before end time"):
-            SpeechSegment(start=2.0, end=2.0)
-
-    def test_speech_segment_zero_start(self):
-        """Test that zero start time is valid"""
-        segment = SpeechSegment(start=0.0, end=1.0)
-        assert segment.start == 0.0
-        assert segment.duration == 1.0
+from aitranscript.models.segment import TranscriptSegment
 
 
 class TestTranscriptSegment:

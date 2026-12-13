@@ -1,4 +1,4 @@
-"""Data models for speech and transcript segments"""
+"""Data model for transcript segments"""
 
 from dataclasses import dataclass
 
@@ -24,44 +24,6 @@ def _format_timestamp(seconds: float) -> str:
     milliseconds = round((seconds % 1) * 1000)
 
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{milliseconds:03d}"
-
-
-@dataclass
-class SpeechSegment:
-    """Represents a detected speech segment from VAD
-
-    Attributes:
-        start: Start time in seconds
-        end: End time in seconds
-
-    Example:
-        >>> segment = SpeechSegment(start=0.0, end=2.5)
-        >>> segment.duration
-        2.5
-    """
-
-    start: float
-    end: float
-
-    @property
-    def duration(self) -> float:
-        """Duration of the segment in seconds
-
-        Returns:
-            Duration in seconds (end - start)
-        """
-        return self.end - self.start
-
-    def __post_init__(self):
-        """Validate segment times
-
-        Raises:
-            ValueError: If start is negative or start >= end
-        """
-        if self.start < 0:
-            raise ValueError("start time must be non-negative")
-        if self.start >= self.end:
-            raise ValueError("start time must be before end time")
 
 
 @dataclass

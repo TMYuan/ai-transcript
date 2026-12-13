@@ -15,7 +15,7 @@ import click
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from aitranscript.models.config import ASRConfig, PipelineConfig
+from aitranscript.models.config import MODEL_SIZES, ASRConfig, PipelineConfig
 from aitranscript.pipeline.transcription_pipeline import TranscriptionPipeline
 
 console = Console()
@@ -47,9 +47,9 @@ def cli(ctx):
 )
 @click.option(
     "--model",
-    type=click.Choice(["tiny", "base", "small", "medium", "large"]),
-    default="medium",
-    help="Whisper model size (default: medium)",
+    type=click.Choice(MODEL_SIZES),
+    default="turbo",
+    help="Whisper model size (default: turbo)",
 )
 @click.option(
     "--device",
@@ -63,10 +63,18 @@ def cli(ctx):
     default="srt",
     help="Subtitle format (default: srt)",
 )
-@click.option("--language", default="en", help="Language code (default: en)")
+@click.option("--language", help="Spoken language code (default: detect)")
+@click.option(
+    "--batch-size",
+    type=click.IntRange(min=1),
+    default=4,
+    help="Audio chunks processed at once; use less if GPU memory runs out (default: 4)",
+)
 @click.option("--quiet", "-q", is_flag=True, help="Minimal output (no progress bars)")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output (detailed logging)")
-def transcribe(input_file, output, model, device, format, language, quiet, verbose):
+def transcribe(
+    input_file, output, model, device, format, language, batch_size, quiet, verbose
+):
     """Transcribe a video or audio file to subtitles
 
     Examples:
@@ -101,7 +109,12 @@ def transcribe(input_file, output, model, device, format, language, quiet, verbo
 
         # Create configuration
         config = PipelineConfig(
-            asr=ASRConfig(model_size=model, device=device, language=language),
+            asr=ASRConfig(
+                model_size=model,
+                device=device,
+                language=language,
+                batch_size=batch_size,
+            ),
             output_format=format,
         )
 
@@ -126,6 +139,7 @@ def transcribe(input_file, output, model, device, format, language, quiet, verbo
         if result.success:
             console.print("[green]✅ Success![/green]")
             console.print(f"Output: {result.output_path}")
+            console.print(f"Language: {result.language}")
             console.print(f"Segments: {result.segment_count}")
             console.print(f"Duration: {result.duration_seconds:.1f}s")
             console.print(f"Processing time: {result.processing_time_seconds:.1f}s")

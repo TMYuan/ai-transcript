@@ -8,18 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
 
-import torch
-
-from aitranscript.core.audio_extractor import AudioExtractor
 from aitranscript.core.subtitle_generator import SubtitleGenerator
 from aitranscript.core.transcriber import Transcriber
-from aitranscript.core.vad_processor import VADProcessor
 from aitranscript.models.config import PipelineConfig
-from aitranscript.utils.file_utils import create_temp_audio_path
 from aitranscript.utils.logger import get_logger
 from aitranscript.utils.validators import (
     ensure_directory,
-    is_video_file,
     validate_input_file,
     validate_output_path,
 )
@@ -37,6 +31,7 @@ class PipelineResult:
         segment_count: Number of transcript segments generated
         duration_seconds: Total duration of speech detected
         processing_time_seconds: Time taken to process
+        language: Language code that was set or detected (None if failed)
         error: Error message if processing failed (None if successful)
 
     Example:
@@ -57,6 +52,7 @@ class PipelineResult:
     duration_seconds: float
     processing_time_seconds: float
     error: Optional[str] = None
+    language: Optional[str] = None
 
 
 class PipelineError(Exception):
@@ -68,10 +64,8 @@ class TranscriptionPipeline:
 
     Orchestrates the complete workflow:
     1. Validate inputs
-    2. Extract audio from video (if needed)
-    3. Detect speech segments with VAD
-    4. Transcribe segments with Whisper
-    5. Generate subtitle file (SRT or VTT)
+    2. Detect speech and transcribe it with Whisper
+    3. Generate subtitle file (SRT or VTT)
 
     Example:
         >>> pipeline = TranscriptionPipeline()
@@ -121,54 +115,40 @@ class TranscriptionPipeline:
             ...     print(f"Failed: {result.error}")
         """
         start_time = time.time()
-        temp_audio = None
 
         try:
             # 1. Validate inputs
             input_path = validate_input_file(input_path)
             output_path = validate_output_path(output_path)
 
-            # 2. Extract audio if video
-            if self.config.extract_audio and is_video_file(input_path):
-                temp_audio = create_temp_audio_path()
-                logger.info(f"Extracting audio from video: {input_path}")
-                extractor = AudioExtractor()
-                audio_path = extractor.extract(str(input_path), str(temp_audio))
-            else:
-                audio_path = str(input_path)
-
-            # 3. VAD - Detect speech segments
-            logger.info("Detecting speech segments...")
-            vad = VADProcessor(self.config.vad)
-            speech_segments = vad.process(audio_path)
-            logger.info(f"Found {len(speech_segments)} speech segments")
-
-            # 4. Transcription
+            # 2. Transcription
             logger.info(f"Transcribing with {self.config.asr.model_size} model...")
-            transcriber = Transcriber(self.config.asr)
-            transcripts = transcriber.transcribe_segments(audio_path, speech_segments)
+            transcriber = Transcriber(
+                self.config.asr, self.config.vad, self.config.subtitle
+            )
+            transcript = transcriber.transcribe(input_path)
 
-            # 5. Generate subtitles
+            # 3. Generate subtitles
             logger.info(f"Generating {self.config.output_format.upper()} subtitles...")
             generator = SubtitleGenerator()
             generator.generate(
-                transcripts, output_path, format=self.config.output_format
+                transcript.segments, output_path, format=self.config.output_format
             )
 
-            # 6. Calculate metrics
-            duration = sum(s.duration for s in speech_segments)
             processing_time = time.time() - start_time
 
             logger.info(
-                f"✅ Success: {len(transcripts)} segments in {processing_time:.1f}s"
+                f"✅ Success: {len(transcript.segments)} segments "
+                f"in {processing_time:.1f}s"
             )
 
             return PipelineResult(
                 success=True,
                 output_path=output_path,
-                segment_count=len(transcripts),
-                duration_seconds=duration,
+                segment_count=len(transcript.segments),
+                duration_seconds=transcript.speech_seconds,
                 processing_time_seconds=processing_time,
+                language=transcript.language,
             )
 
         except Exception as e:
@@ -182,15 +162,6 @@ class TranscriptionPipeline:
                 processing_time_seconds=processing_time,
                 error=str(e),
             )
-
-        finally:
-            # Always cleanup temp files
-            if temp_audio and temp_audio.exists():
-                try:
-                    temp_audio.unlink()
-                    logger.debug(f"Cleaned up temporary audio: {temp_audio}")
-                except Exception as cleanup_error:
-                    logger.warning(f"Failed to cleanup {temp_audio}: {cleanup_error}")
 
     def process_batch(
         self,
@@ -229,10 +200,6 @@ class TranscriptionPipeline:
             # Process single file
             result = self.process(input_path, output_path)
             results.append(result)
-
-            # Clear GPU cache between files if using CUDA
-            if self.config.asr.device == "cuda" and torch.cuda.is_available():
-                torch.cuda.empty_cache()
 
         successful = sum(r.success for r in results)
         logger.info(f"Batch complete: {successful}/{len(results)} succeeded")

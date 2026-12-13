@@ -2,7 +2,13 @@
 
 import pytest
 
-from aitranscript.models.config import ASRConfig, PipelineConfig, VADConfig
+from aitranscript.models.config import (
+    MODEL_SIZES,
+    ASRConfig,
+    PipelineConfig,
+    SubtitleConfig,
+    VADConfig,
+)
 
 
 class TestVADConfig:
@@ -13,7 +19,6 @@ class TestVADConfig:
         config = VADConfig()
         assert config.min_speech_duration_ms == 250
         assert config.max_pause_duration_ms == 300
-        assert config.max_segment_duration_s == 6.0
         assert config.threshold == 0.5
 
     def test_vad_config_custom_values(self):
@@ -21,12 +26,10 @@ class TestVADConfig:
         config = VADConfig(
             min_speech_duration_ms=500,
             max_pause_duration_ms=400,
-            max_segment_duration_s=8.0,
             threshold=0.6,
         )
         assert config.min_speech_duration_ms == 500
         assert config.max_pause_duration_ms == 400
-        assert config.max_segment_duration_s == 8.0
         assert config.threshold == 0.6
 
     def test_vad_config_validation_negative_min_duration(self):
@@ -38,11 +41,6 @@ class TestVADConfig:
         """Test that negative max_pause_duration_ms raises ValueError"""
         with pytest.raises(ValueError, match="max_pause_duration_ms must be positive"):
             VADConfig(max_pause_duration_ms=-100)
-
-    def test_vad_config_validation_negative_max_segment(self):
-        """Test that negative max_segment_duration_s raises ValueError"""
-        with pytest.raises(ValueError, match="max_segment_duration_s must be positive"):
-            VADConfig(max_segment_duration_s=-1.0)
 
     def test_vad_config_validation_threshold_too_low(self):
         """Test that threshold < 0 raises ValueError"""
@@ -69,10 +67,10 @@ class TestASRConfig:
     def test_asr_config_defaults(self):
         """Verify default ASR parameters"""
         config = ASRConfig()
-        assert config.model_size == "medium"
+        assert config.model_size == "turbo"
         assert config.device == "cuda"
         assert config.compute_type == "int8"  # Default to int8 for GPU compatibility
-        assert config.language == "en"
+        assert config.language is None
         assert config.beam_size == 5
 
     def test_asr_config_cuda(self):
@@ -110,14 +108,13 @@ class TestASRConfig:
         """Test that invalid model_size raises ValueError"""
         with pytest.raises(
             ValueError,
-            match="model_size must be one of: tiny, base, small, medium, large",
+            match="model_size must be one of: tiny, base, small, medium, large, turbo",
         ):
             ASRConfig(model_size="huge")
 
     def test_asr_config_all_valid_model_sizes(self):
         """Test that all valid model sizes are accepted"""
-        valid_sizes = ["tiny", "base", "small", "medium", "large"]
-        for size in valid_sizes:
+        for size in MODEL_SIZES:
             config = ASRConfig(model_size=size)
             assert config.model_size == size
 
@@ -125,6 +122,21 @@ class TestASRConfig:
         """Test that beam_size < 1 raises ValueError"""
         with pytest.raises(ValueError, match="beam_size must be at least 1"):
             ASRConfig(beam_size=0)
+
+    def test_asr_config_validation_invalid_batch_size(self):
+        """Test that batch_size < 1 raises ValueError"""
+        with pytest.raises(ValueError, match="batch_size must be at least 1"):
+            ASRConfig(batch_size=0)
+
+
+class TestSubtitleConfig:
+    """Test suite for SubtitleConfig dataclass"""
+
+    @pytest.mark.parametrize("name", ["max_duration_s", "max_width", "max_gap_s"])
+    def test_limits_must_be_positive(self, name):
+        """Test that a limit of zero raises ValueError"""
+        with pytest.raises(ValueError, match=f"{name} must be positive"):
+            SubtitleConfig(**{name: 0})
 
 
 class TestPipelineConfig:
@@ -135,7 +147,6 @@ class TestPipelineConfig:
         config = PipelineConfig()
         assert config.vad is not None
         assert config.asr is not None
-        assert config.extract_audio is True
         assert config.output_format == "srt"
 
     def test_pipeline_config_composition(self):
@@ -148,7 +159,7 @@ class TestPipelineConfig:
 
         # Check ASR defaults
         assert isinstance(config.asr, ASRConfig)
-        assert config.asr.model_size == "medium"
+        assert config.asr.model_size == "turbo"
 
     def test_pipeline_config_custom_vad(self):
         """Test custom VAD configuration"""
@@ -167,9 +178,8 @@ class TestPipelineConfig:
 
     def test_pipeline_config_custom_values(self):
         """Test custom pipeline configuration values"""
-        config = PipelineConfig(extract_audio=False, output_format="vtt")
+        config = PipelineConfig(output_format="vtt")
 
-        assert config.extract_audio is False
         assert config.output_format == "vtt"
 
     def test_pipeline_config_validation_invalid_output_format(self):
@@ -185,17 +195,19 @@ class TestPipelineConfig:
 
     def test_pipeline_config_full_custom(self):
         """Test fully customized pipeline configuration"""
-        custom_vad = VADConfig(min_speech_duration_ms=300, max_segment_duration_s=8.0)
+        custom_vad = VADConfig(min_speech_duration_ms=300)
         custom_asr = ASRConfig(model_size="small", device="cpu", language="zh")
 
         config = PipelineConfig(
-            vad=custom_vad, asr=custom_asr, extract_audio=False, output_format="vtt"
+            vad=custom_vad,
+            asr=custom_asr,
+            subtitle=SubtitleConfig(max_duration_s=8.0),
+            output_format="vtt",
         )
 
         assert config.vad.min_speech_duration_ms == 300
-        assert config.vad.max_segment_duration_s == 8.0
+        assert config.subtitle.max_duration_s == 8.0
         assert config.asr.model_size == "small"
         assert config.asr.device == "cpu"
         assert config.asr.language == "zh"
-        assert config.extract_audio is False
         assert config.output_format == "vtt"
