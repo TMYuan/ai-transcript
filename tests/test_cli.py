@@ -302,3 +302,64 @@ class TestTranscribeCommandAdvanced:
         )
 
         assert result.exit_code == 0
+
+
+# ============================================================================
+# Translation
+# ============================================================================
+
+
+class TestTranslate:
+    """Test the translate command and the --translate option"""
+
+    def options(self, config):
+        """Return the options that select the fake llama-server"""
+        return [
+            "--llama-server",
+            str(config.server_path),
+            "--translation-model",
+            str(config.model_path),
+        ]
+
+    def test_translate_default_output(self, local_translation_config, tmp_path):
+        """Should write NAME.zh-TW.srt next to the input file"""
+        source = tmp_path / "movie.srt"
+        source.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n")
+
+        result = CliRunner().invoke(
+            cli, ["translate", str(source), *self.options(local_translation_config)]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "譯文1" in (tmp_path / "movie.zh-TW.srt").read_text()
+        assert "Hello." in source.read_text()
+
+    def test_translate_error(self, local_translation_config, tmp_path):
+        """Should show the error for a file that is not SRT"""
+        source = tmp_path / "movie.srt"
+        source.write_text("not a subtitle file")
+
+        result = CliRunner().invoke(
+            cli, ["translate", str(source), *self.options(local_translation_config)]
+        )
+
+        assert result.exit_code != 0
+        assert "Not a valid SRT file" in result.output
+
+    def test_transcribe_with_translation(
+        self, local_translation_config, sample_audio_wav, tmp_output_dir
+    ):
+        """Should report the path of the translation"""
+        result = CliRunner().invoke(
+            cli,
+            [
+                *("transcribe", str(sample_audio_wav), "--translate"),
+                *("-o", str(tmp_output_dir / "original.srt")),
+                *("--model", "tiny", "--device", "cpu"),
+                *self.options(local_translation_config),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert sample_audio_wav.with_name("sample_audio.zh-TW.srt").exists()
+        assert "Translation:" in result.output

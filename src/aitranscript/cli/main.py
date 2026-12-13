@@ -1,24 +1,120 @@
 """CLI interface for aitranscript
 
-Provides commands for video/audio transcription with VAD + Whisper.
+Provides commands for video/audio transcription with VAD + Whisper, and for
+translation to Traditional Chinese.
 
 Usage:
     aitranscript transcribe video.mp4
     aitranscript transcribe audio.wav -o output.srt --model tiny
     aitranscript transcribe video.mp4 --format vtt --device cpu
+    aitranscript transcribe video.mp4 --translate
+    aitranscript translate video.srt
 """
 
 import logging
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable, Optional
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from aitranscript.models.config import MODEL_SIZES, ASRConfig, PipelineConfig
-from aitranscript.pipeline.transcription_pipeline import TranscriptionPipeline
+from aitranscript.models.config import (
+    MODEL_SIZES,
+    ASRConfig,
+    PipelineConfig,
+    TranslationConfig,
+)
+from aitranscript.pipeline.transcription_pipeline import (
+    TranscriptionPipeline,
+    default_translation_path,
+    translate_file,
+)
 
 console = Console()
+
+# An environment variable, because other users can see command-line arguments.
+API_KEY_VARIABLE = "AITRANSCRIPT_API_KEY"
+
+
+def translation_options(command: Callable) -> Callable:
+    """Add the options that choose the translation model"""
+    options = [
+        click.option(
+            "--translation-model",
+            type=click.Path(dir_okay=False, path_type=Path),
+            default=TranslationConfig.model_path,
+            envvar="AITRANSCRIPT_TRANSLATION_MODEL",
+            show_default=True,
+            show_envvar=True,
+            help="GGUF file for llama-server",
+        ),
+        click.option(
+            "--llama-server",
+            type=click.Path(dir_okay=False, path_type=Path),
+            default=TranslationConfig.server_path,
+            envvar="AITRANSCRIPT_LLAMA_SERVER",
+            show_default=True,
+            show_envvar=True,
+            help="The llama-server program, which runs during the translation",
+        ),
+        click.option(
+            "--api-url",
+            help="Use a running OpenAI-compatible service instead of llama-server, "
+            "for example http://127.0.0.1:8080/v1. The subtitles are sent to it. "
+            f"Its key is read from {API_KEY_VARIABLE}",
+        ),
+        click.option("--api-model", help="Model name to send to --api-url"),
+    ]
+    for option in reversed(options):
+        command = option(command)
+    return command
+
+
+def make_translation_config(
+    translation_model: Path,
+    llama_server: Path,
+    api_url: Optional[str],
+    api_model: Optional[str],
+) -> TranslationConfig:
+    """Build the configuration from the values of translation_options"""
+    return TranslationConfig(
+        server_path=llama_server,
+        model_path=translation_model,
+        api_url=api_url,
+        api_model=api_model,
+        api_key=os.environ.get(API_KEY_VARIABLE),
+    )
+
+
+def set_log_level(level: int) -> None:
+    """Set the level of all aitranscript loggers, which exist after the import"""
+    for logger_name in logging.root.manager.loggerDict:
+        if logger_name.startswith("aitranscript"):
+            logger_obj = logging.getLogger(logger_name)
+            logger_obj.setLevel(level)
+            # Also configure all handlers
+            for handler in logger_obj.handlers:
+                handler.setLevel(level)
+
+
+@contextmanager
+def show_status(text: str, quiet: bool) -> Iterator[Callable[[str], None]]:
+    """Show a spinner with a text, and yield a function that changes the text"""
+    if quiet:
+        yield lambda _: None
+        return
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task(escape(text), total=None)
+        yield lambda new_text: progress.update(task, description=escape(new_text))
 
 
 @click.group()
@@ -70,10 +166,30 @@ def cli(ctx):
     default=4,
     help="Audio chunks processed at once; use less if GPU memory runs out (default: 4)",
 )
+@click.option(
+    "--translate",
+    is_flag=True,
+    help="Also translate to Traditional Chinese, into INPUT_FILE's folder as "
+    "NAME.zh-TW.srt (replaced if it exists)",
+)
+@translation_options
 @click.option("--quiet", "-q", is_flag=True, help="Minimal output (no progress bars)")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output (detailed logging)")
 def transcribe(
-    input_file, output, model, device, format, language, batch_size, quiet, verbose
+    input_file,
+    output,
+    model,
+    device,
+    format,
+    language,
+    batch_size,
+    translate,
+    translation_model,
+    llama_server,
+    api_url,
+    api_model,
+    quiet,
+    verbose,
 ):
     """Transcribe a video or audio file to subtitles
 
@@ -81,25 +197,11 @@ def transcribe(
         aitranscript transcribe video.mp4
         aitranscript transcribe audio.wav -o output.srt --model tiny
         aitranscript transcribe video.mp4 --format vtt --device cpu
+        aitranscript transcribe video.mp4 --translate
     """
 
-    # Configure logging level
-    if verbose:
-        log_level = logging.DEBUG
-    elif quiet:
-        log_level = logging.WARNING
-    else:
-        # Normal mode: suppress INFO logs to avoid cluttering spinner
-        log_level = logging.WARNING
-
-    # Configure all aitranscript loggers AFTER import
-    for logger_name in logging.root.manager.loggerDict:
-        if logger_name.startswith("aitranscript"):
-            logger_obj = logging.getLogger(logger_name)
-            logger_obj.setLevel(log_level)
-            # Also configure all handlers
-            for handler in logger_obj.handlers:
-                handler.setLevel(log_level)
+    # Without --verbose, hide INFO messages because they break up the spinner
+    set_log_level(logging.DEBUG if verbose else logging.WARNING)
 
     try:
         # Determine output path
@@ -115,6 +217,11 @@ def transcribe(
                 language=language,
                 batch_size=batch_size,
             ),
+            translation=make_translation_config(
+                translation_model, llama_server, api_url, api_model
+            )
+            if translate
+            else None,
             output_format=format,
         )
 
@@ -122,31 +229,67 @@ def transcribe(
         pipeline = TranscriptionPipeline(config)
 
         # Process with progress
-        if not quiet:
-            with Progress(
-                SpinnerColumn(),
-                TextColumn("[progress.description]{task.description}"),
-                console=console,
-            ) as progress:
-                progress.add_task(
-                    f"Transcribing {Path(input_file).name}...", total=None
-                )
-                result = pipeline.process(input_file, output)
-        else:
-            result = pipeline.process(input_file, output)
+        with show_status(f"Transcribing {Path(input_file).name}...", quiet) as status:
+            result = pipeline.process(input_file, output, on_status=status)
 
         # Report results
         if result.success:
             console.print("[green]✅ Success![/green]")
             console.print(f"Output: {result.output_path}")
+            if result.translation_path:
+                console.print(f"Translation: {result.translation_path}")
             console.print(f"Language: {result.language}")
             console.print(f"Segments: {result.segment_count}")
             console.print(f"Duration: {result.duration_seconds:.1f}s")
             console.print(f"Processing time: {result.processing_time_seconds:.1f}s")
         else:
-            console.print(f"[red]❌ Error: {result.error}[/red]")
+            console.print(f"[red]❌ Error: {escape(str(result.error))}[/red]")
             raise click.Abort()
 
     except Exception as e:
         console.print(f"[red]❌ Error: {e}[/red]")
+        raise click.Abort() from e
+
+
+@cli.command("translate")
+@click.argument("input_file", type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(),
+    help="Output file path (default: NAME.zh-TW.srt next to INPUT_FILE)",
+)
+@translation_options
+@click.option("--quiet", "-q", is_flag=True, help="Minimal output (no progress bars)")
+@click.option("--verbose", "-v", is_flag=True, help="Verbose output (detailed logging)")
+def translate_command(
+    input_file,
+    output,
+    translation_model,
+    llama_server,
+    api_url,
+    api_model,
+    quiet,
+    verbose,
+):
+    """Translate an SRT file to Traditional Chinese
+
+    Examples:
+        aitranscript translate video.srt
+        aitranscript translate video.srt -o /mnt/d/films/video.zh-TW.srt
+    """
+    set_log_level(logging.DEBUG if verbose else logging.WARNING)
+    output = output or default_translation_path(input_file, "srt")
+
+    try:
+        config = make_translation_config(
+            translation_model, llama_server, api_url, api_model
+        )
+        with show_status(f"Translating {Path(input_file).name}...", quiet) as status:
+            count = translate_file(input_file, output, config, on_status=status)
+        console.print("[green]✅ Success![/green]")
+        console.print(f"Output: {output}")
+        console.print(f"Segments: {count}")
+    except Exception as e:
+        console.print(f"[red]❌ Error: {escape(str(e))}[/red]")
         raise click.Abort() from e

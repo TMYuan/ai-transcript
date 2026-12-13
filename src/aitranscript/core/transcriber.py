@@ -94,6 +94,16 @@ class ModelManager:
 
         return cls._models[cache_key]
 
+    @classmethod
+    def release_models(cls) -> None:
+        """Free the memory of all cached models
+
+        Transcribers that still hold one of these models can't be used any more.
+        """
+        for model in cls._models.values():
+            model.model.unload_model()
+        cls._models.clear()
+
 
 @dataclass
 class TranscriptionResult:

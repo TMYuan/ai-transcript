@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from aitranscript.models.config import TranslationConfig
+
 
 @pytest.fixture
 def tmp_output_dir(tmp_path):
@@ -106,3 +108,13 @@ def test_asr_config_fast():
     from aitranscript.models.config import ASRConfig
 
     return ASRConfig(model_size="tiny", device="cpu", compute_type="int8", beam_size=5)
+
+
+@pytest.fixture
+def local_translation_config(tmp_path):
+    """TranslationConfig that runs tests/fake_llama_server.py as llama-server"""
+    model = tmp_path / "model.gguf"
+    model.write_text("fake model")
+    return TranslationConfig(
+        server_path=Path(__file__).parent / "fake_llama_server.py", model_path=model
+    )

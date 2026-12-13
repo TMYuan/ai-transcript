@@ -85,6 +85,14 @@ class TestModelManager:
         # Different compute_type should create different instance
         assert model1 is not model2
 
+    def test_release_models(self):
+        """Test that released models are unloaded and loaded again when needed"""
+        model = ModelManager.get_model("tiny", "cpu", "int8")
+        ModelManager.release_models()
+
+        assert not model.model.model_is_loaded
+        assert ModelManager.get_model("tiny", "cpu", "int8").model.model_is_loaded
+
 
 @pytest.fixture
 def cpu_transcriber() -> Transcriber:

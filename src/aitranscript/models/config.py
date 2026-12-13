@@ -1,6 +1,7 @@
 """Configuration data models for transcription pipeline"""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 MODEL_SIZES = ["tiny", "base", "small", "medium", "large", "turbo"]
@@ -125,6 +126,52 @@ class SubtitleConfig:
 
 
 @dataclass
+class TranslationConfig:
+    """Configuration for the translation to Traditional Chinese
+
+    Attributes:
+        server_path: The llama-server program. It runs only during the translation
+        model_path: Translation model (GGUF file) for llama-server
+        api_url: Base URL of a running OpenAI-compatible service, such as
+            'http://127.0.0.1:8080/v1'. If set, llama-server is not started
+        api_model: Model name to send to the service
+        api_key: Key for the service
+        lines_per_request: Lines translated at the same time
+        lines_before: Lines before them that are sent with their translation
+        lines_after: Lines after them that are sent as context
+        temperature: Randomness of the translation (0.0 for none)
+        max_row_width: Maximum columns of one row, where a Chinese character takes
+            two
+    """
+
+    server_path: Path = Path.home() / ".local/src/llama.cpp/build/bin/llama-server"
+    model_path: Path = (
+        Path.home() / "models/Index-Translate-9B-GGUF/Index-Translate-9B.Q4_K_M.gguf"
+    )
+    api_url: Optional[str] = None
+    api_model: Optional[str] = None
+    api_key: Optional[str] = field(default=None, repr=False)
+    lines_per_request: int = 10
+    lines_before: int = 12
+    lines_after: int = 3
+    temperature: float = 0.0
+    max_row_width: int = 42
+
+    def __post_init__(self):
+        """Validate configuration parameters
+
+        Raises:
+            ValueError: If any parameter is out of range
+        """
+        for name in ("lines_per_request", "max_row_width"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+        for name in ("lines_before", "lines_after", "temperature"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must not be negative")
+
+
+@dataclass
 class PipelineConfig:
     """Main pipeline configuration
 
@@ -132,6 +179,7 @@ class PipelineConfig:
         vad: Voice Activity Detection configuration
         asr: Automatic Speech Recognition configuration
         subtitle: Subtitle line limits
+        translation: Translation configuration, or None for no translation
         output_format: Subtitle output format ('srt' or 'vtt')
 
     Example:
@@ -150,6 +198,7 @@ class PipelineConfig:
     vad: VADConfig = field(default_factory=VADConfig)
     asr: ASRConfig = field(default_factory=ASRConfig)
     subtitle: SubtitleConfig = field(default_factory=SubtitleConfig)
+    translation: Optional[TranslationConfig] = None
     output_format: str = "srt"
 
     def __post_init__(self):

@@ -2,62 +2,69 @@
 
 Newest first. Code facts are in the code and README; this file holds results, decisions and the next step.
 
-## Next task: translate subtitles to Traditional Chinese (handoff, 2026-12-13)
+## 2026-12-14: translation to Traditional Chinese
 
-**Goal (the user's request):** get Chinese subtitles for a video in any language and have PotPlayer load
-them automatically. Transcription is done; translation is not started.
+`transcribe --translate` writes `movie.zh-TW.srt` next to the video; `translate movie.srt` repeats only the
+translation. Model: `IndexTeam/Index-Translate-9B-GGUF` Q4_K_M in `~/models/`, run by `llama-server`.
 
-### Decisions
+96-minute film (789 lines) on the GTX 1080, full command: **19 min**, of which the transcription takes 2. That is about
+1.3 s per line; nearly all of it is the model writing text (28 tokens/s).
 
-- No second speech model (no Qwen3-ASR, Cohere or similar). Whisper `turbo` stays.
-- Local first: `llama-server` on the GTX 1080. An online service with the same API can still be set by URL.
-- The user mostly watches English, Japanese and Korean videos: test the translation with all three.
-- Proposed to the user, not objected to, but not confirmed either: saving `movie.zh-TW.srt` next to the video.
-  Today the output goes to the current folder.
-- Traditional Chinese is inferred from the user's setup (Taiwan), not stated for this task.
+**Open:** the user has not opened a result in PotPlayer yet. That it loads `movie.zh-TW.srt` for `movie.mp4` by itself
+is expected but was not tested.
 
-### Facts to design around
+### The reply must repeat each source line
 
-- **GPU memory (GTX 1080, 8 GB):** transcription uses about 2.9 GB with `--batch-size 4`, and `ModelManager`
-  keeps the model loaded until the process ends. The translation models below need 6–7.5 GB. Both don't fit
-  together: transcribe, free the Whisper model, then load the translation model. If `llama-server` is already
-  running, transcription fails with the "Not enough GPU memory" error.
-- **Chinese audio** needs no translation, only Simplified → Traditional: Whisper wrote Simplified for a
-  Mandarin recording.
-- `~/.local/src/llama.cpp/build/bin/llama-server` is built for this GPU (CUDA 12.6; CUDA 13 doesn't support it).
-- Models (none tested for Traditional Chinese yet):
-  - `IndexTeam/Index-Translate-9B-GGUF` Q4_K_M, 5.8 GB, not downloaded. Best of the small models in Subtitle
-    Edit's test (about 24 lines of English dialogue), so it is the first one to try. There is also a 2B.
-  - `tencent/Hy-MT3-7B-GGUF`, not downloaded. Only the 30B version was in that test.
-  - Qwen4-35B-A3B, already in `~/models/`, about 16 tokens/s. Start command: `~/playground/home-lab/AGENTS.md`.
-- Turn thinking off for models that think (`"chat_template_kwargs": {"enable_thinking": false}`), or a reply
-  can be empty or take minutes.
+Asked only for translations, the model sometimes moves text to the wrong line after a short fragment such as "kill.":
+the next 5 to 10 lines then show the text of the line after them. The number of lines and the times are still
+correct, so only a comparison of the text finds this. Shifted lines in 535 lines of the film, counted with a
+multilingual sentence-similarity model (`paraphrase-multilingual-MiniLM-L12-v2`), checked by reading:
 
-### Suggested design
+| Request format | Shifted | Reply tokens |
+|---|---|---|
+| Translation only | 26 | about 9,000 (estimated) |
+| Same, without the following lines as context | 24 | 9,018 |
+| Same, 5 lines per request instead of 10 | 13 | 9,122 |
+| Reply repeats the first 12 columns of the source | 6 | not recorded |
+| Reply repeats the first 24 columns | 7 | 15,956 |
+| **Reply repeats the whole source line (used)** | **1** | 18,469 |
 
-- A `TranslationConfig` in `models/config.py` and a `core/translator.py` that turns `TranscriptSegment`s into
-  new ones with the same times. The pipeline calls it between transcription and `SubtitleGenerator`.
-- Talk to an OpenAI-compatible `/v1/chat/completions` URL. That covers the local server and online services.
-- Translate in groups with context, not line by line, because lines are often parts of a sentence. Subtitle
-  Edit's defaults are a good start: 10 lines per request, 12 translated lines before and 3 source lines after
-  as context, temperature 0.2. If the reply has the wrong number of lines, retry, then halve the group.
-  Source: `docs/features/auto-translate-advanced.md` in the SubtitleEdit/subtitleedit repo.
-- Limits from the user's `ref.md`: at most 20–22 Chinese characters per row, names translated consistently.
-- Keep the original-language file too, so a bad translation can be redone without transcribing again.
+With only the start repeated, some translations were cut off in the middle. The final version has 3 flagged lines in
+all 789, and none of them is really shifted.
 
-### Done when
+### Other findings
 
-- One command turns `test.mp4` into a Traditional Chinese file with the same number of lines and the same times.
-- A few minutes of real English, Japanese and Korean video were checked for quality, and the full time was measured.
-- The user has opened the result in PotPlayer. That it loads `movie.zh-TW.srt` for `movie.mp4` by itself is
-  expected but was not tested.
+- The model sometimes writes a word of another language (Korean, Japanese, Vietnamese). The `pattern` in the JSON
+  schema makes that impossible, because `llama-server` applies it while the model writes.
+- It also writes Simplified characters in 1 to 3% of the lines. OpenCC replaces them, but only in lines that have a
+  character outside Big5. On correct Traditional text, OpenCC (`s2tw`) causes errors: 只要 → 隻要, 不准 → 不準,
+  傢伙 → 傢夥. `s2twp` is worse: it also replaces words (類型 → 型別).
+- If a model does not fit on the GPU, the Windows driver moves a part to normal memory without an error: with two
+  servers at the same time, a 65-line file was not finished after 4.5 minutes instead of about 1.5. `torch.cuda.mem_get_info()` does not see the memory of
+  other programs in WSL, so the check before the start asks `nvidia-smi`.
+- Temperature 0 is what the model card recommends. 0.2 was not better.
+
+### Quality and known limits
+
+- English, Japanese and Korean were read line by line in parts: natural Taiwan Chinese, and names are consistent
+  except one of 5 "Barbara" (芭芭拉, once 巴芭拉). Ben is always translated as 本, which reads badly (本在樓上…).
+- Most remaining errors come from the transcription: "masks" instead of "murder" became 面具襲擊. Korean
+  transcription works, but this vlog with background noise has many wrong words.
+- A sentence over two lines can repeat a few words, because each line is translated completely.
+- Not tested: an online service (`--api-url` was tested only with a local `llama-server`), Cantonese, and other models
+  such as `tencent/Hy-MT3-7B-GGUF`.
+
+### Possible next step: speed
+
+Two requests at the same time (`--parallel 2`, 6.4 GB) ran at nearly the full speed each. Translating the two halves
+of a film in parallel could save about 40% of the time, but names could differ between the halves.
 
 ### Test material
 
 - `test.mp4`: 70 s of English speech, only on this PC (ignored by git).
 - Film, 96 min, English: <https://archive.org/download/Night.Of.The.Living.Dead_1080p/NightOfTheLivingDead_DVD5_512kb.mp4>
 - Japanese, 5 min: <https://archive.org/download/gongitsune_um_librivox/gongitsune_01_niimi.mp3>
-- Korean: not found yet, and Korean transcription is not tested yet either.
+- Korean, vlog, minutes 5 to 10 were used: <https://archive.org/download/youtube-NRaYgvXiQBg/NRaYgvXiQBg.mp4>
 - Mandarin, 5 min: <https://archive.org/download/art_of_war_chinese_1506_librivox/artofwar_06_sun.mp3>
 
 ## 2026-12-13: speed rewrite (f681e6b)

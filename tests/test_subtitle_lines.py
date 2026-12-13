@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass
 
-from aitranscript.core.subtitle_lines import build_subtitle_lines
+import pytest
+
+from aitranscript.core.subtitle_lines import break_into_rows, build_subtitle_lines
 from aitranscript.models.config import SubtitleConfig
 
 
@@ -97,3 +99,47 @@ def test_words_without_duration_are_dropped():
 def test_single_long_word_is_cut_to_the_limit():
     (line,) = build_subtitle_lines([Word(1.0, 20.0, " oh")], SubtitleConfig())
     assert (line.start, line.end) == (1.0, 7.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "rows"),
+    [
+        ("不用分行。", ["不用分行。"]),
+        # After punctuation, even if the rows are not exactly balanced
+        (
+            "以前，在我們村子附近的中山那裡，有一座非常小的城堡。",
+            ["以前，在我們村子附近的中山那裡，", "有一座非常小的城堡。"],
+        ),
+        # After 的 instead of inside the name 莫黑
+        (
+            "我小時候從村裡一位叫莫黑的阿公那裡聽來的故事。",
+            ["我小時候從村裡一位叫莫黑的", "阿公那裡聽來的故事。"],
+        ),
+        # Two rows, although three would all end after punctuation
+        (
+            "飛十個鐘頭，再花六個鐘頭抵達，這樣反而還算好，至少能有一段時間好好睡個長覺。",
+            [
+                "飛十個鐘頭，再花六個鐘頭抵達，這樣反而",
+                "還算好，至少能有一段時間好好睡個長覺。",
+            ],
+        ),
+        # Between Latin words, not inside them
+        ("one two three four five", ["one two three", "four five"]),
+        # A Latin word that is too long stays whole
+        ("a" * 50, ["a" * 50]),
+    ],
+)
+def test_break_into_rows(text, rows):
+    max_width = 14 if text.startswith("one") else 42
+    assert break_into_rows(text, max_width).split("\n") == rows
+
+
+def test_rows_stay_within_the_limit():
+    rows = break_into_rows("字" * 100, 42).split("\n")
+    assert "".join(rows) == "字" * 100
+    assert all(len(row) <= 21 for row in rows)
+
+
+def test_row_does_not_start_with_a_closing_mark():
+    rows = break_into_rows("字" * 12 + "」" + "字" * 11, 24).split("\n")
+    assert not any(row.startswith("」") for row in rows)

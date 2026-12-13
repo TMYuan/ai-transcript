@@ -7,6 +7,7 @@ from aitranscript.models.config import (
     ASRConfig,
     PipelineConfig,
     SubtitleConfig,
+    TranslationConfig,
     VADConfig,
 )
 
@@ -211,3 +212,26 @@ class TestPipelineConfig:
         assert config.asr.device == "cpu"
         assert config.asr.language == "zh"
         assert config.output_format == "vtt"
+
+    def test_pipeline_config_does_not_translate_by_default(self):
+        """Test that translation has to be requested"""
+        assert PipelineConfig().translation is None
+
+
+class TestTranslationConfig:
+    """Test TranslationConfig"""
+
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("lines_per_request", 0),
+            ("max_row_width", 0),
+            ("lines_before", -1),
+            ("lines_after", -1),
+            ("temperature", -0.1),
+        ],
+    )
+    def test_invalid_values(self, name, value):
+        """Test that values out of range raise ValueError"""
+        with pytest.raises(ValueError, match=name):
+            TranslationConfig(**{name: value})

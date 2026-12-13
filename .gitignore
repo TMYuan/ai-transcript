@@ -45,6 +45,8 @@ test.mp4
 *.flv
 *.wmv
 test.srt
+*.zh-TW.srt
+*.zh-TW.vtt
 output.srt
 
 # Temporary files

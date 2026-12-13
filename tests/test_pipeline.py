@@ -9,11 +9,13 @@ from unittest.mock import patch
 
 import pytest
 
-from aitranscript.core.transcriber import TranscriptionError
+from aitranscript.core.transcriber import TranscriptionError, TranscriptionResult
 from aitranscript.models.config import ASRConfig, PipelineConfig, VADConfig
+from aitranscript.models.segment import TranscriptSegment
 from aitranscript.pipeline.transcription_pipeline import (
     PipelineResult,
     TranscriptionPipeline,
+    translate_file,
 )
 
 # ============================================================================
@@ -314,7 +316,128 @@ class TestPipelineBatchProcessing:
 
 
 # ============================================================================
-# Group 5: Integration Tests (marked as slow)
+# Group 5: Translation
+# ============================================================================
+
+
+@pytest.fixture
+def transcriber():
+    """Replace the Transcriber with one that finds two lines of English"""
+    with patch(
+        "aitranscript.pipeline.transcription_pipeline.Transcriber"
+    ) as transcriber:
+        transcriber.return_value.transcribe.return_value = TranscriptionResult(
+            segments=[
+                TranscriptSegment(0.0, 1.0, "Hello."),
+                TranscriptSegment(2.0, 3.5, "Goodbye."),
+            ],
+            language="en",
+            speech_seconds=2.5,
+        )
+        yield transcriber
+
+
+class TestPipelineTranslation:
+    """Test the translation after the transcription"""
+
+    def test_writes_both_languages(
+        self, transcriber, local_translation_config, sample_audio_wav, tmp_output_dir
+    ):
+        """Should keep the original and write the translation next to the input"""
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config)
+        )
+        statuses = []
+        result = pipeline.process(
+            sample_audio_wav, tmp_output_dir / "original.srt", statuses.append
+        )
+
+        assert result.error is None
+        assert "Hello." in (tmp_output_dir / "original.srt").read_text()
+        assert result.translation_path == sample_audio_wav.with_name(
+            "sample_audio.zh-TW.srt"
+        )
+        assert result.translation_path.read_text() == (
+            "1\n00:00:00,000 --> 00:00:01,000\n譯文1\n\n"
+            "2\n00:00:02,000 --> 00:00:03,500\n譯文2\n"
+        )
+        assert statuses[-1] == "Translating line 2 of 2..."
+
+    def test_frees_whisper_before_translation(
+        self, transcriber, local_translation_config, sample_audio_wav, tmp_output_dir
+    ):
+        """Should free the GPU memory before llama-server needs it"""
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config)
+        )
+        calls = []
+        module = "aitranscript.pipeline.transcription_pipeline"
+        with (
+            patch(f"{module}.ModelManager.release_models") as release,
+            patch(f"{module}._translate_and_save") as translate,
+        ):
+            release.side_effect = lambda: calls.append("release")
+            translate.side_effect = lambda *args: calls.append("translate")
+            pipeline.process(sample_audio_wav, tmp_output_dir / "original.srt")
+
+        assert calls == ["release", "translate"]
+
+    def test_keeps_original_if_translation_fails(
+        self, transcriber, local_translation_config, sample_audio_wav, tmp_output_dir
+    ):
+        """Should say where the original subtitles are"""
+        local_translation_config.model_path.write_text("broken")
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config)
+        )
+        original = tmp_output_dir / "original.srt"
+        result = pipeline.process(sample_audio_wav, original)
+
+        assert result.success is False
+        assert str(original) in result.error
+        assert "Hello." in original.read_text()
+
+    def test_missing_model_is_found_before_transcription(
+        self, transcriber, local_translation_config, sample_audio_wav, tmp_output_dir
+    ):
+        """Should not transcribe first if the translation can't work"""
+        local_translation_config.model_path.unlink()
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config)
+        )
+        result = pipeline.process(sample_audio_wav, tmp_output_dir / "original.srt")
+
+        assert result.success is False
+        assert "model.gguf" in result.error
+        transcriber.assert_not_called()
+
+    def test_output_path_of_the_translation(
+        self, transcriber, local_translation_config, sample_audio_wav
+    ):
+        """Should not replace the original subtitles with the translation"""
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config)
+        )
+        result = pipeline.process(
+            sample_audio_wav, sample_audio_wav.with_name("sample_audio.zh-TW.srt")
+        )
+
+        assert result.success is False
+        assert "Choose another output path" in result.error
+        transcriber.assert_not_called()
+
+    def test_translate_file(self, local_translation_config, tmp_path):
+        """Should translate an SRT file and keep its times"""
+        source = tmp_path / "movie.srt"
+        source.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n")
+        output = tmp_path / "movie.zh-TW.srt"
+
+        assert translate_file(source, output, local_translation_config) == 1
+        assert output.read_text() == "1\n00:00:01,000 --> 00:00:02,000\n譯文1\n"
+
+
+# ============================================================================
+# Group 6: Integration Tests (marked as slow)
 # ============================================================================
 
 

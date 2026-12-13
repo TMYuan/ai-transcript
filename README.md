@@ -13,6 +13,7 @@ Generate high-quality subtitles from video or audio files using OpenAI's Whisper
 - **🎬 Video & Audio**: Supports MP4, AVI, MKV, MOV, WAV, MP3, FLAC, and more
 - **🛠️ Flexible Models**: Choose from tiny to large Whisper models, or turbo (default) for the best balance
 - **🌍 Multi-language**: Detects the spoken language, with support for 99+ languages
+- **🈶 Traditional Chinese**: Translates the subtitles on your own GPU, or with an OpenAI-compatible service
 - **💻 Clean CLI**: Professional command-line interface with progress indicators
 
 ## Installation
@@ -22,6 +23,7 @@ Generate high-quality subtitles from video or audio files using OpenAI's Whisper
 - Python 3.9 or higher
 - [uv](https://github.com/astral-sh/uv) (recommended) or pip
 - CUDA-capable GPU (optional, for acceleration)
+- For translation: [llama.cpp](https://github.com/ggml-org/llama.cpp) and a translation model, see [Translation](#translation)
 
 ### Install with uv (Recommended)
 
@@ -56,6 +58,9 @@ uv run aitranscript transcribe audio.wav --format vtt -o subtitles.vtt
 
 # Set the spoken language when detection is wrong
 uv run aitranscript transcribe video.mp4 --language zh
+
+# Also translate to Traditional Chinese, into video.zh-TW.srt next to the video
+uv run aitranscript transcribe video.mp4 --translate
 ```
 
 ## CLI Usage
@@ -76,6 +81,7 @@ uv run aitranscript transcribe [OPTIONS] INPUT_FILE
 | `--format FORMAT` | Subtitle format: srt, vtt | srt |
 | `--language CODE` | Spoken language code (en, zh, es, fr, etc.) | Detected |
 | `--batch-size N` | Audio chunks processed at once; use less if GPU memory runs out | 4 |
+| `--translate` | Also translate to Traditional Chinese, see [Translation](#translation) | - |
 | `-q, --quiet` | Minimal output (no progress bars) | - |
 | `-v, --verbose` | Detailed logging for debugging | - |
 
@@ -94,6 +100,34 @@ uv run aitranscript transcribe video.mp4 --quiet -o output.srt
 # Verbose output for debugging
 uv run aitranscript transcribe video.mp4 --verbose
 ```
+
+### Translation
+
+```bash
+# Transcribe and translate
+uv run aitranscript transcribe /mnt/d/films/movie.mp4 --translate
+
+# Translate an SRT file, for example to try another model without transcribing again
+uv run aitranscript translate movie.srt
+```
+
+`transcribe --translate` writes two files: the original subtitles as usual (`-o`, or the current folder), and the
+translation next to the video as `movie.zh-TW.srt`, where video players look for subtitles. An existing
+`movie.zh-TW.srt` is replaced. Chinese speech is not translated, only converted to Traditional characters.
+
+The translation runs on the GPU with `llama-server`, which is started after the transcription and stopped when the
+translation is finished. The default model is [Index-Translate-9B](https://huggingface.co/IndexTeam/Index-Translate-9B-GGUF)
+(`Q4_K_M`), which needs 5.8 GB of free GPU memory. On a GTX 1080, a 96-minute film takes about 17 minutes to
+translate, or 19 minutes with the transcription.
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--translation-model FILE` | GGUF file; also `AITRANSCRIPT_TRANSLATION_MODEL` | `~/models/Index-Translate-9B-GGUF/Index-Translate-9B.Q4_K_M.gguf` |
+| `--llama-server FILE` | llama-server program; also `AITRANSCRIPT_LLAMA_SERVER` | `~/.local/src/llama.cpp/build/bin/llama-server` |
+| `--api-url URL` | Use a running OpenAI-compatible service, for example `http://127.0.0.1:8080/v1`. It must support JSON schemas. **The subtitles are sent to it** | - |
+| `--api-model NAME` | Model name for that service | - |
+
+The key for `--api-url` is read from the environment variable `AITRANSCRIPT_API_KEY`.
 
 ### Help
 
@@ -124,7 +158,10 @@ ai-transcript/
 │   │   └── main.py              # Click-based CLI interface
 │   ├── core/
 │   │   ├── transcriber.py       # Speech detection and batched Whisper transcription
-│   │   ├── subtitle_lines.py    # Timed words → subtitle lines
+│   │   ├── subtitle_lines.py    # Timed words → subtitle lines, lines → rows
+│   │   ├── translator.py        # Translation to Traditional Chinese
+│   │   ├── llama_server.py      # Runs llama-server during the translation
+│   │   ├── subtitle_reader.py   # Reads SRT files
 │   │   └── subtitle_generator.py # SRT/VTT generation
 │   ├── models/
 │   │   ├── config.py            # Configuration dataclasses
@@ -147,6 +184,9 @@ MIT License - see LICENSE file for details.
 
 - [OpenAI Whisper](https://github.com/openai/whisper) - Speech recognition model
 - [Faster-Whisper](https://github.com/guillaumekln/faster-whisper) - Optimized Whisper implementation
+- [Index-Translate](https://github.com/bilibili/Index-Translate) - Translation model
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) - Runs the translation model
+- [OpenCC](https://github.com/BYVoid/OpenCC) - Simplified to Traditional Chinese conversion
 - [Silero VAD](https://github.com/snakers4/silero-vad) - Voice activity detection
 - [Click](https://click.palletsprojects.com/) - CLI framework
 - [Rich](https://rich.readthedocs.io/) - Terminal formatting

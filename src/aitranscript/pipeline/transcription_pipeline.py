@@ -6,11 +6,14 @@ Provides seamless workflow from video/audio input to subtitle output.
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 
 from aitranscript.core.subtitle_generator import SubtitleGenerator
-from aitranscript.core.transcriber import Transcriber
-from aitranscript.models.config import PipelineConfig
+from aitranscript.core.subtitle_reader import read_srt
+from aitranscript.core.transcriber import ModelManager, Transcriber
+from aitranscript.core.translator import TranslationError, Translator
+from aitranscript.models.config import PipelineConfig, TranslationConfig
+from aitranscript.models.segment import TranscriptSegment
 from aitranscript.utils.logger import get_logger
 from aitranscript.utils.validators import (
     ensure_directory,
@@ -19,6 +22,11 @@ from aitranscript.utils.validators import (
 )
 
 logger = get_logger(__name__)
+
+# Added to the name of the video, so that a video player finds the subtitles.
+TRANSLATION_SUFFIX = ".zh-TW"
+
+StatusCallback = Callable[[str], None]
 
 
 @dataclass
@@ -33,6 +41,8 @@ class PipelineResult:
         processing_time_seconds: Time taken to process
         language: Language code that was set or detected (None if failed)
         error: Error message if processing failed (None if successful)
+        translation_path: Path to the translated subtitle file (None if there is no
+            translation)
 
     Example:
         >>> result = PipelineResult(
@@ -53,10 +63,68 @@ class PipelineResult:
     processing_time_seconds: float
     error: Optional[str] = None
     language: Optional[str] = None
+    translation_path: Optional[Path] = None
 
 
 class PipelineError(Exception):
     """Raised when pipeline processing fails"""
+
+
+def default_translation_path(media_path: Union[str, Path], format: str) -> Path:
+    """Return the path next to the video where a video player looks for subtitles
+
+    Example:
+        >>> default_translation_path("films/movie.mp4", "srt")
+        PosixPath('films/movie.zh-TW.srt')
+    """
+    media_path = Path(media_path)
+    return media_path.with_name(f"{media_path.stem}{TRANSLATION_SUFFIX}.{format}")
+
+
+def translate_file(
+    input_path: Union[str, Path],
+    output_path: Union[str, Path],
+    config: Optional[TranslationConfig] = None,
+    on_status: Optional[StatusCallback] = None,
+) -> int:
+    """Translate an SRT file to Traditional Chinese
+
+    Args:
+        input_path: SRT file in any language
+        output_path: SRT file to write
+        config: Translation settings (uses defaults if None)
+        on_status: Called with a short text when the progress changes
+
+    Returns:
+        Number of subtitle lines
+
+    Raises:
+        ValidationError: If the input file does not exist
+        SubtitleReaderError: If the input is not a valid SRT file
+        TranslationError: If the translation fails
+    """
+    segments = read_srt(validate_input_file(input_path))
+    output_path = validate_output_path(output_path)
+    _translate_and_save(Translator(config), segments, output_path, "srt", on_status)
+    return len(segments)
+
+
+def _translate_and_save(
+    translator: Translator,
+    segments: list[TranscriptSegment],
+    output_path: Path,
+    format: str,
+    on_status: Optional[StatusCallback],
+    language: Optional[str] = None,
+) -> None:
+    """Translate subtitle lines and write them to a file"""
+
+    def show_progress(done: int, total: int) -> None:
+        if on_status:
+            on_status(f"Translating line {done} of {total}...")
+
+    translated = translator.translate(segments, language, show_progress)
+    SubtitleGenerator().generate(translated, output_path, format=format)
 
 
 class TranscriptionPipeline:
@@ -66,6 +134,7 @@ class TranscriptionPipeline:
     1. Validate inputs
     2. Detect speech and transcribe it with Whisper
     3. Generate subtitle file (SRT or VTT)
+    4. Translate to Traditional Chinese into a second file (if configured)
 
     Example:
         >>> pipeline = TranscriptionPipeline()
@@ -95,13 +164,20 @@ class TranscriptionPipeline:
         )
 
     def process(
-        self, input_path: Union[str, Path], output_path: Union[str, Path]
+        self,
+        input_path: Union[str, Path],
+        output_path: Union[str, Path],
+        on_status: Optional[StatusCallback] = None,
     ) -> PipelineResult:
         """Process single file: video/audio → subtitles
+
+        A translation is written next to the input file, because video players look
+        for subtitles there. An existing file is replaced.
 
         Args:
             input_path: Path to video or audio file
             output_path: Path to output subtitle file (.srt or .vtt)
+            on_status: Called with a short text when the progress changes
 
         Returns:
             PipelineResult with metrics and status
@@ -117,16 +193,30 @@ class TranscriptionPipeline:
         start_time = time.time()
 
         try:
-            # 1. Validate inputs
-            input_path = validate_input_file(input_path)
+            # 1. Validate inputs, also those of the translation, which comes last
+            media_path = validate_input_file(input_path)
             output_path = validate_output_path(output_path)
+            translator = None
+            translation_path = None
+            if self.config.translation:
+                translator = Translator(self.config.translation)
+                # From input_path, because media_path does not contain symbolic links.
+                translation_path = validate_output_path(
+                    default_translation_path(input_path, self.config.output_format)
+                )
+                if output_path == translation_path:
+                    raise PipelineError(
+                        f"The translation is saved as {translation_path}. Choose "
+                        f"another output path for the subtitles in the original "
+                        f"language."
+                    )
 
             # 2. Transcription
             logger.info(f"Transcribing with {self.config.asr.model_size} model...")
             transcriber = Transcriber(
                 self.config.asr, self.config.vad, self.config.subtitle
             )
-            transcript = transcriber.transcribe(input_path)
+            transcript = transcriber.transcribe(media_path)
 
             # 3. Generate subtitles
             logger.info(f"Generating {self.config.output_format.upper()} subtitles...")
@@ -134,6 +224,25 @@ class TranscriptionPipeline:
             generator.generate(
                 transcript.segments, output_path, format=self.config.output_format
             )
+
+            # 4. Translation
+            if translator:
+                # An 8 GB GPU has no room for both the Whisper and translation models.
+                ModelManager.release_models()
+                try:
+                    _translate_and_save(
+                        translator,
+                        transcript.segments,
+                        translation_path,
+                        self.config.output_format,
+                        on_status,
+                        transcript.language,
+                    )
+                except TranslationError as e:
+                    raise PipelineError(
+                        f"{e}\nThe subtitles in the original language were saved: "
+                        f"{output_path}"
+                    ) from e
 
             processing_time = time.time() - start_time
 
@@ -149,6 +258,7 @@ class TranscriptionPipeline:
                 duration_seconds=transcript.speech_seconds,
                 processing_time_seconds=processing_time,
                 language=transcript.language,
+                translation_path=translation_path,
             )
 
         except Exception as e:
@@ -169,6 +279,9 @@ class TranscriptionPipeline:
         output_dir: Union[str, Path],
     ) -> list[PipelineResult]:
         """Process multiple files with model reuse
+
+        With a translation, the models are loaded again for every file, because they
+        don't fit on the GPU together.
 
         Args:
             input_paths: List of video/audio files

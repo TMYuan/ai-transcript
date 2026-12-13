@@ -3,27 +3,33 @@
 Command-line tool that makes subtitles (SRT or VTT) from video and audio with faster-whisper. It is for the
 user's own videos, played in PotPlayer on Windows; it runs in WSL on a GTX 1080.
 
-**Status:** active. Transcription works and is fast. Next: translation to Traditional Chinese, not started.
-Before working on it, read the handoff at the top of [NOTES.md](NOTES.md).
+**Status:** active. Transcription and translation to Traditional Chinese work. Open: the user has not yet checked
+the result in PotPlayer. See the top of [NOTES.md](NOTES.md).
 
 ## Commands
 
 ```bash
 uv sync --extra dev                              # setup
 uv run aitranscript transcribe video.mp4 -o video.srt
-uv run --extra dev ruff format . && uv run --extra dev ruff check --fix . && uv run --extra dev pytest   # verify, ~20 s
+uv run aitranscript transcribe video.mp4 --translate   # also writes video.zh-TW.srt next to the video
+uv run aitranscript translate video.srt          # translate again without transcribing
+uv run --extra dev ruff format . && uv run --extra dev ruff check --fix . && uv run --extra dev pytest   # verify, ~50 s
 ```
 
 The tests run real Whisper models (`tiny`, `base`, `turbo`): the first run downloads them, and the GPU needs
-about 3 GB free.
+about 3 GB free. The translation tests use a fake server, not the real model: after changing the prompt, the reply
+format or `llama_server.py`, also run `--translate` on real videos and compare the lines (NOTES.md says why).
 
 ## Key files
 
 - `src/aitranscript/core/transcriber.py`: decoding, speech detection, batched Whisper, word times
 - `src/aitranscript/core/subtitle_lines.py`: groups words into subtitle lines
+- `src/aitranscript/core/translator.py`: prompt, groups of lines with context, checks of the reply
+- `src/aitranscript/core/llama_server.py`: starts and stops `llama-server` for the translation
 - `src/aitranscript/pipeline/transcription_pipeline.py`: the steps for one file or many
 - `src/aitranscript/models/config.py`: all settings and defaults
-- `NOTES.md`: measurements, decisions, known limits. Read it before changing speed, batching or clip cutting.
+- `NOTES.md`: measurements, decisions, known limits. Read it before changing speed, batching, clip cutting or the
+  translation prompt.
 
 <!-- ruff-claude-hook-start -->
 
