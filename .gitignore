@@ -37,7 +37,6 @@ build/
 .eggs/
 
 # Project-specific: Test files
-test_real_transcription.py
 test.mp4
 *.mp4
 *.avi

@@ -1,3 +1,30 @@
+# ai-transcript
+
+Command-line tool that makes subtitles (SRT or VTT) from video and audio with faster-whisper. It is for the
+user's own videos, played in PotPlayer on Windows; it runs in WSL on a GTX 1080.
+
+**Status:** active. Transcription works and is fast. Next: translation to Traditional Chinese, not started.
+Before working on it, read the handoff at the top of [NOTES.md](NOTES.md).
+
+## Commands
+
+```bash
+uv sync --extra dev                              # setup
+uv run aitranscript transcribe video.mp4 -o video.srt
+uv run --extra dev ruff format . && uv run --extra dev ruff check --fix . && uv run --extra dev pytest   # verify, ~20 s
+```
+
+The tests run real Whisper models (`tiny`, `base`, `turbo`): the first run downloads them, and the GPU needs
+about 3 GB free.
+
+## Key files
+
+- `src/aitranscript/core/transcriber.py`: decoding, speech detection, batched Whisper, word times
+- `src/aitranscript/core/subtitle_lines.py`: groups words into subtitle lines
+- `src/aitranscript/pipeline/transcription_pipeline.py`: the steps for one file or many
+- `src/aitranscript/models/config.py`: all settings and defaults
+- `NOTES.md`: measurements, decisions, known limits. Read it before changing speed, batching or clip cutting.
+
 <!-- ruff-claude-hook-start -->
 
 # Ruff Hook - Instructions for Coding Agents
