@@ -46,8 +46,8 @@ all 789, and none of them is really shifted.
 
 ### Quality and known limits
 
-- English, Japanese and Korean were read line by line in parts: natural Taiwan Chinese, and names are consistent
-  except one of 5 "Barbara" (芭芭拉, once 巴芭拉). Ben is always translated as 本, which reads badly (本在樓上…).
+- English, Japanese and Korean were read line by line in parts: natural Taiwan Chinese, and names are mostly
+  consistent. Exceptions: Barbara is 芭芭拉 but once 巴芭拉, and Ben is 本 twice (reads badly: 本在樓上…) and once Ben.
 - Most remaining errors come from the transcription: "masks" instead of "murder" became 面具襲擊. Korean
   transcription works, but this vlog with background noise has many wrong words.
 - A sentence over two lines can repeat a few words, because each line is translated completely.
