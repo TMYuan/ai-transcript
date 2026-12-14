@@ -38,10 +38,8 @@ translation. Model: `IndexTeam/Index-Translate-9B-GGUF` Q4_K_M in `~/models/`, r
 96-minute film (789 lines) on the GTX 1080, full command: **19 min**, of which the transcription takes 2. That is about
 1.3 s per line; nearly all of it is the model writing text (28 tokens/s).
 
-The user confirmed that PotPlayer loads the subtitles.
-
-**Open:** since then, `movie.srt` is also written next to the video, not into the current folder. Which of the two
-files PotPlayer shows first was not tested.
+The user confirmed that PotPlayer loads the subtitles. With both files next to the video, it shows `movie.srt` (original
+language) first. The user switches to the Chinese file by hand and does not want other file names.
 
 The warning `GPU device discovery failed ... /sys/class/drm/card0/device/vendor` is harmless. `import onnxruntime`
 prints it because the display device in WSL is virtual and has no `vendor` file. Only the speech detection uses
