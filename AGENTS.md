@@ -20,6 +20,10 @@ The tests run real Whisper models (`tiny`, `base`, `turbo`): the first run downl
 about 3 GB free. The translation tests use a fake server, not the real model: after changing the prompt, the reply
 format or `llama_server.py`, also run `--translate` on real videos and compare the lines (NOTES.md says why).
 
+Before running the tests or measuring time, check that the user is not processing a video:
+`pgrep -af 'aitranscript|llama-server'`. Both use the same GPU and CPU, so the video takes longer and the measured
+times are wrong. If one is running, wait or ask, and never stop it.
+
 ## Key files
 
 - `src/aitranscript/core/transcriber.py`: decoding, speech detection, batched Whisper, word times
