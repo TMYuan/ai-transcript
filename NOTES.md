@@ -2,6 +2,34 @@
 
 Newest first. Code facts are in the code and README; this file holds results, decisions and the next step.
 
+## 2026-12-14: speaker detection tested, deferred
+
+The user deferred this and the translation speedup (see "Possible next step: speed" below). Nothing is in the code.
+
+Tested: `sherpa-onnx` 2.0.4 on the CPU (6 threads) with `sherpa-onnx-pyannote-segmentation-3-0` and the voice model
+`wespeaker_en_voxceleb_resnet34_LM`, on two 10-minute parts of the test film. The labels were compared with the dialogue
+by reading, not by listening.
+
+| Threshold | Speakers found, 0:00 to 10:00 | Speakers found, 47:00 to 57:00 |
+|---|---|---|
+| 0.5 | 24 | 35 |
+| 0.7 | 12 | 16 |
+| 0.85 | 6 (really 3: Johnny, Barbara, radio) | 7 |
+
+- Changes of speaker are mostly found, with some misses and false changes.
+- Labels for one person are not reliable: at 0.85, Johnny, Barbara and Ben each got two, for example when Johnny changes
+  his voice. A second voice model (`3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced`) also found too many speakers
+  (21 in the first part at 0.5; other thresholds were not tested).
+- 14 of 186 lines were marked as having two speakers at 0.85 (each for at least 0.4 s). Some of these marks are wrong.
+- Time: 67 s and 124 s for 10 minutes of audio, so about 11 to 20 min for a 96-minute film (estimated).
+- `pyannote.audio` 4.2 needs `torch>=2.8` and Python 3.11, but this project has `torch<=2.7.1`. Its models also need a
+  Hugging Face account. In a study of ten films, its best free model gave 27.6% of the dialogue time to the wrong speaker
+  (arXiv 2609.30121, table 5).
+
+If this is continued: for films, only separate two speakers within a line (`- What?` / `- To be right, ...`), as an
+option that is off by default, and reduce the time first. Labels such as "Speaker 1" make sense only for recordings with
+few speakers (interviews, meetings), which were not tested.
+
 ## 2026-12-14: translation to Traditional Chinese
 
 `transcribe --translate` writes `movie.zh-TW.srt` next to the video; `translate movie.srt` repeats only the
@@ -63,7 +91,9 @@ all 789, and none of them is really shifted.
 ### Possible next step: speed
 
 Two requests at the same time (`--parallel 2`, 6.4 GB) ran at nearly the full speed each. Translating the two halves
-of a film in parallel could save about 40% of the time, but names could differ between the halves.
+of a film in parallel could save about 40% of the time (a 96-minute film: 12 instead of 19 min, estimated), but names
+could differ between the halves. Deferred by the user on 2026-12-14. Speaker detection would change the lines, so do
+that first if both are wanted.
 
 ### Test material
 
