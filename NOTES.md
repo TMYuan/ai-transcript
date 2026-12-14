@@ -44,7 +44,8 @@ by reading, not by listening.
   his voice. A second voice model (`3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced`) also found too many speakers
   (21 in the first part at 0.5; other thresholds were not tested).
 - 14 of 186 lines were marked as having two speakers at 0.85 (each for at least 0.4 s). Some of these marks are wrong.
-- Time: 67 s and 124 s for 10 minutes of audio, so about 11 to 20 min for a 96-minute film (estimated).
+- Time: 67 s and 124 s for 10 minutes of audio, so at most about 11 to 20 min for a 96-minute film (estimated). Probably
+  too high: a transcription ran on the same PC at that time. Measure again before deciding because of the time.
 - `pyannote.audio` 4.2 needs `torch>=2.8` and Python 3.11, but this project has `torch<=2.7.1`. Its models also need a
   Hugging Face account. In a study of ten films, its best free model gave 27.6% of the dialogue time to the wrong speaker
   (arXiv 2609.30121, table 5).
