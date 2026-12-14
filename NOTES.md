@@ -2,6 +2,29 @@
 
 Newest first. Code facts are in the code and README; this file holds results, decisions and the next step.
 
+## 2026-12-14: feature ideas, none started
+
+Suggested to the user, who wants to keep the list for later. Best first. Ask before starting one.
+
+1. **Many videos in one command:** `transcribe FOLDER --translate` for all videos in a folder, without subfolders. Skip
+   videos that already have `NAME.zh-TW.srt`, continue if one fails, show a summary at the end. `process_batch()` exists,
+   but the command line does not use it. It writes into one output folder, not next to each video, and with a translation
+   it loads both models again for every file.
+2. **Name list:** a text file with lines such as `Barbara = 芭芭拉`, used as hint words for Whisper (faster-whisper has
+   `hotwords` and `initial_prompt`) and in the translation prompt. For names that are recognized wrongly or translated in
+   different ways. Not tested how much it helps.
+3. **Subtitles inside the video:** take a text subtitle from an MKV file and only translate it. No transcription errors,
+   and about 2 min less per film. Not possible for subtitles stored as pictures (common on DVD and Blu-ray).
+4. **Both languages in one file:** original and Chinese on screen together. More text on the screen.
+5. **Continue after an interruption:** the translation is written only at the end, so a crash loses all of it. The
+   original subtitles are saved before.
+
+Also possible, not needed now: `--output-dir` for both files. PotPlayer can search another folder: Preferences (F5) >
+Subtitles > Fade/3D/Location > Custom Subtitle Storage Locations. Forum users say that it needs a full path to load only
+matching names. Not tested, also not whether `movie.zh-TW.srt` matches `movie.mp4` there.
+
+Deferred before: speaker detection (next section) and a faster translation ("Possible next step: speed").
+
 ## 2026-12-14: speaker detection tested, deferred
 
 The user deferred this and the translation speedup (see "Possible next step: speed" below). Nothing is in the code.
