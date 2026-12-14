@@ -10,8 +10,14 @@ translation. Model: `IndexTeam/Index-Translate-9B-GGUF` Q4_K_M in `~/models/`, r
 96-minute film (789 lines) on the GTX 1080, full command: **19 min**, of which the transcription takes 2. That is about
 1.3 s per line; nearly all of it is the model writing text (28 tokens/s).
 
-**Open:** the user has not opened a result in PotPlayer yet. That it loads `movie.zh-TW.srt` for `movie.mp4` by itself
-is expected but was not tested.
+The user confirmed that PotPlayer loads the subtitles.
+
+**Open:** since then, `movie.srt` is also written next to the video, not into the current folder. Which of the two
+files PotPlayer shows first was not tested.
+
+The warning `GPU device discovery failed ... /sys/class/drm/card0/device/vendor` is harmless. `import onnxruntime`
+prints it because the display device in WSL is virtual and has no `vendor` file. Only the speech detection uses
+onnxruntime, always on the CPU; Whisper uses the GPU through CTranslate2.
 
 ### The reply must repeat each source line
 

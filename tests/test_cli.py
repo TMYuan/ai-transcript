@@ -95,22 +95,26 @@ class TestTranscribeCommandBasic:
         assert output_file.exists()
         assert "Success" in result.output or "✅" in result.output
 
-    def test_transcribe_default_output_name(self, sample_audio_wav):
-        """Should auto-generate output filename"""
-        runner = CliRunner()
-        with runner.isolated_filesystem():
-            # Copy sample file to isolated filesystem
-            import shutil
-            from pathlib import Path
+    def test_transcribe_default_output(self, sample_audio_wav):
+        """Should write NAME.srt next to the input file"""
+        result = CliRunner().invoke(
+            cli,
+            ["transcribe", str(sample_audio_wav), "--model", "tiny"],
+        )
 
-            test_audio = Path("test_audio.wav")
-            shutil.copy(sample_audio_wav, test_audio)
+        assert result.exit_code == 0, result.output
+        assert sample_audio_wav.with_suffix(".srt").exists()
 
-            result = runner.invoke(cli, ["transcribe", str(test_audio)])
+    def test_transcribe_default_output_exists(self, sample_audio_wav):
+        """Should not replace a subtitle file that came with the video"""
+        existing = sample_audio_wav.with_suffix(".srt")
+        existing.write_text("from the film")
 
-            assert result.exit_code == 0
-            # Should create test_audio.srt in current directory
-            assert Path("test_audio.srt").exists()
+        result = CliRunner().invoke(cli, ["transcribe", str(sample_audio_wav)])
+
+        assert result.exit_code != 0
+        assert "already exists" in result.output.replace("\n", " ")
+        assert existing.read_text() == "from the film"
 
     def test_transcribe_with_model_size(self, sample_audio_wav, tmp_output_dir):
         """Should accept model size parameter"""

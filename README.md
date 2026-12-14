@@ -47,7 +47,7 @@ pip install -e .
 ## Quick Start
 
 ```bash
-# Basic usage (detects GPU and spoken language)
+# Basic usage (detects the spoken language, writes video.srt next to the video)
 uv run aitranscript transcribe video.mp4
 
 # Specify model size and device
@@ -75,7 +75,7 @@ uv run aitranscript transcribe [OPTIONS] INPUT_FILE
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `-o, --output PATH` | Output subtitle file path | Auto-generated |
+| `-o, --output PATH` | Output subtitle file path; an existing file is replaced | `NAME.srt` next to the video; stops if it already exists |
 | `--model MODEL` | Whisper model size: tiny, base, small, medium, large, turbo | turbo |
 | `--device DEVICE` | Compute device: cuda, cpu | cuda |
 | `--format FORMAT` | Subtitle format: srt, vtt | srt |
@@ -111,8 +111,8 @@ uv run aitranscript transcribe /mnt/d/films/movie.mp4 --translate
 uv run aitranscript translate movie.srt
 ```
 
-`transcribe --translate` writes two files: the original subtitles as usual (`-o`, or the current folder), and the
-translation next to the video as `movie.zh-TW.srt`, where video players look for subtitles. An existing
+`transcribe --translate` writes two files next to the video, where video players look for subtitles: the original
+subtitles as `movie.srt` (or the path in `-o`) and the translation as `movie.zh-TW.srt`. An existing
 `movie.zh-TW.srt` is replaced. Chinese speech is not translated, only converted to Traditional characters.
 
 The translation runs on the GPU with `llama-server`, which is started after the transcription and stopped when the

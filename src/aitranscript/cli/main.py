@@ -139,7 +139,8 @@ def cli(ctx):
     "-o",
     "--output",
     type=click.Path(),
-    help="Output subtitle file path (auto-generated if not specified)",
+    help="Output file path, replaced if it exists (default: NAME.srt or NAME.vtt "
+    "next to INPUT_FILE, only if it does not exist yet)",
 )
 @click.option(
     "--model",
@@ -204,10 +205,15 @@ def transcribe(
     set_log_level(logging.DEBUG if verbose else logging.WARNING)
 
     try:
-        # Determine output path
         if output is None:
             input_path = Path(input_file)
-            output = input_path.stem + f".{format}"
+            output = input_path.with_name(f"{input_path.stem}.{format}")
+            # It can be a subtitle file that came with the video.
+            if output.exists():
+                raise FileExistsError(
+                    f"{output} already exists. Use -o to replace it or to "
+                    f"choose another path."
+                )
 
         # Create configuration
         config = PipelineConfig(
@@ -247,7 +253,7 @@ def transcribe(
             raise click.Abort()
 
     except Exception as e:
-        console.print(f"[red]❌ Error: {e}[/red]")
+        console.print(f"[red]❌ Error: {escape(str(e))}[/red]")
         raise click.Abort() from e
 
 

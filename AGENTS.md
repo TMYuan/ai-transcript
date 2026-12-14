@@ -3,15 +3,15 @@
 Command-line tool that makes subtitles (SRT or VTT) from video and audio with faster-whisper. It is for the
 user's own videos, played in PotPlayer on Windows; it runs in WSL on a GTX 1080.
 
-**Status:** active. Transcription and translation to Traditional Chinese work. Open: the user has not yet checked
-the result in PotPlayer. See the top of [NOTES.md](NOTES.md).
+**Status:** active. Transcription and translation to Traditional Chinese work, and PotPlayer loads the subtitles.
+See the top of [NOTES.md](NOTES.md).
 
 ## Commands
 
 ```bash
 uv sync --extra dev                              # setup
-uv run aitranscript transcribe video.mp4 -o video.srt
-uv run aitranscript transcribe video.mp4 --translate   # also writes video.zh-TW.srt next to the video
+uv run aitranscript transcribe video.mp4         # writes video.srt next to the video
+uv run aitranscript transcribe video.mp4 --translate   # also writes video.zh-TW.srt there
 uv run aitranscript translate video.srt          # translate again without transcribing
 uv run --extra dev ruff format . && uv run --extra dev ruff check --fix . && uv run --extra dev pytest   # verify, ~50 s
 ```
