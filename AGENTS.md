@@ -3,7 +3,8 @@
 Command-line tool that makes subtitles (SRT or VTT) from video and audio with faster-whisper. It is for the
 user's own videos, played in PotPlayer on Windows; it runs in WSL on a GTX 1080.
 
-**Status:** active. Transcription and translation to Traditional Chinese work, and PotPlayer loads the subtitles.
+**Status:** active. Transcription and translation to Traditional Chinese work, also for all videos of a folder, and
+PotPlayer loads the subtitles. Next: the name list (NOTES.md, feature ideas, item 2).
 See the top of [NOTES.md](NOTES.md).
 
 ## Commands

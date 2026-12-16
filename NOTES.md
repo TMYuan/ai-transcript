@@ -26,6 +26,19 @@ Suggested to the user, who wants to keep the list for later. Best first. Ask bef
 2. **Name list:** a text file with lines such as `Barbara = 芭芭拉`, used as hint words for Whisper (faster-whisper has
    `hotwords` and `initial_prompt`) and in the translation prompt. For names that are recognized wrongly or translated in
    different ways. Not tested how much it helps.
+
+   **Next step** (the user wants it next time, explained on 2026-12-16; ask before starting):
+   - Format: `Barbara = 芭芭拉`; a line without `=` is only a hint for Whisper. Use the left side as `hotwords` for
+     Whisper and the pairs as a fixed list in the translation prompt, sent with every request.
+   - Checked in faster-whisper 1.2.1: in the batched mode, `hotwords` and `initial_prompt` are put before every clip,
+     so the hints apply to the whole film.
+   - Risk: Whisper may write a listed name where the audio is unclear or quiet. Not known whether Index-Translate
+     follows such a list.
+   - Test first: the 96-minute film with and without a list of its 6 to 8 main names (about 40 min of GPU time).
+     Count misheard names, inconsistent Chinese names, and names that appear where nobody says them. If the hints add
+     more errors than they fix, keep only the translation part.
+   - Not decided: `names.txt` in the video's folder, used automatically (suggested, fits the folder command: one list
+     per series), or a `--names FILE` option. It does not fix other misheard words such as "masks" for "murder".
 3. **Subtitles inside the video:** take a text subtitle from an MKV file and only translate it. No transcription errors,
    and about 2 min less per film. Not possible for subtitles stored as pictures (common on DVD and Blu-ray).
 4. **Both languages in one file:** original and Chinese on screen together. More text on the screen.
