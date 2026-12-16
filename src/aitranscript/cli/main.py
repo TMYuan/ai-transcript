@@ -8,6 +8,7 @@ Usage:
     aitranscript transcribe audio.wav -o output.srt --model tiny
     aitranscript transcribe video.mp4 --format vtt --device cpu
     aitranscript transcribe video.mp4 --translate
+    aitranscript transcribe films/ --translate
     aitranscript translate video.srt
 """
 
@@ -22,6 +23,7 @@ import click
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.table import Table
 
 from aitranscript.models.config import (
     MODEL_SIZES,
@@ -30,8 +32,12 @@ from aitranscript.models.config import (
     TranslationConfig,
 )
 from aitranscript.pipeline.transcription_pipeline import (
+    BatchItem,
+    PipelineError,
     TranscriptionPipeline,
+    default_subtitle_path,
     default_translation_path,
+    find_media_files,
     translate_file,
 )
 
@@ -125,22 +131,96 @@ def cli(ctx):
 
     Generate accurate subtitles from video or audio files.
 
+    \b
     Examples:
         aitranscript transcribe video.mp4
         aitranscript transcribe audio.wav -o output.srt
         aitranscript transcribe video.mp4 --model tiny --device cpu
+        aitranscript transcribe /mnt/d/films --translate
     """
     ctx.ensure_object(dict)
 
 
+def print_summary(items: list[BatchItem]) -> None:
+    """Print what happened to each file of a folder"""
+    colors = {"done": "green", "skipped": "yellow", "failed": "red"}
+    table = Table("File", "Result", "Time")
+    for item in items:
+        minutes, seconds = divmod(round(item.processing_time_seconds), 60)
+        table.add_row(
+            escape(item.input_path.name),
+            f"[{colors[item.status]}]{item.status.capitalize()}: "
+            f"{escape(item.message)}[/]",
+            "" if item.status == "skipped" else f"{minutes}:{seconds:02d}",
+        )
+    console.print(table)
+    console.print(
+        ", ".join(
+            f"{sum(item.status == status for item in items)} {status}"
+            for status in colors
+        )
+    )
+
+
+def transcribe_file(
+    pipeline: TranscriptionPipeline,
+    input_path: Path,
+    output: Optional[str],
+    quiet: bool,
+) -> None:
+    """Transcribe one file and print the result"""
+    if output is None:
+        output = default_subtitle_path(input_path, pipeline.config.output_format)
+        # It can be a subtitle file that came with the video.
+        if output.exists():
+            raise FileExistsError(
+                f"{output} already exists. Use -o to replace it or to "
+                f"choose another path."
+            )
+
+    with show_status(f"Transcribing {input_path.name}...", quiet) as status:
+        result = pipeline.process(input_path, output, on_status=status)
+    if not result.success:
+        raise PipelineError(result.error)
+
+    console.print("[green]✅ Success![/green]")
+    console.print(f"Output: {result.output_path}")
+    if result.translation_path:
+        console.print(f"Translation: {result.translation_path}")
+    console.print(f"Language: {result.language}")
+    console.print(f"Segments: {result.segment_count}")
+    console.print(f"Duration: {result.duration_seconds:.1f}s")
+    console.print(f"Processing time: {result.processing_time_seconds:.1f}s")
+
+
+def transcribe_folder(
+    pipeline: TranscriptionPipeline, folder: Path, quiet: bool
+) -> bool:
+    """Transcribe the video and audio files in a folder and print a summary
+
+    Returns:
+        False if a file failed
+    """
+    files = find_media_files(folder)
+    if not files:
+        raise FileNotFoundError(f"No video or audio files in {folder}")
+
+    with show_status(f"Processing {len(files)} files...", quiet) as status:
+        items = pipeline.process_batch(files, on_status=status)
+    print_summary(items)
+    return all(item.status != "failed" for item in items)
+
+
 @cli.command()
-@click.argument("input_file", type=click.Path(exists=True))
+@click.argument(
+    "input_path", metavar="INPUT", type=click.Path(exists=True, path_type=Path)
+)
 @click.option(
     "-o",
     "--output",
     type=click.Path(),
     help="Output file path, replaced if it exists (default: NAME.srt or NAME.vtt "
-    "next to INPUT_FILE, only if it does not exist yet)",
+    "next to INPUT, only if it does not exist yet). Not for a folder",
 )
 @click.option(
     "--model",
@@ -170,14 +250,14 @@ def cli(ctx):
 @click.option(
     "--translate",
     is_flag=True,
-    help="Also translate to Traditional Chinese, into INPUT_FILE's folder as "
-    "NAME.zh-TW.srt (replaced if it exists)",
+    help="Also translate to Traditional Chinese, as NAME.zh-TW.srt next to the "
+    "video (replaced if it exists, except in a folder)",
 )
 @translation_options
 @click.option("--quiet", "-q", is_flag=True, help="Minimal output (no progress bars)")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output (detailed logging)")
 def transcribe(
-    input_file,
+    input_path,
     output,
     model,
     device,
@@ -192,30 +272,35 @@ def transcribe(
     quiet,
     verbose,
 ):
-    """Transcribe a video or audio file to subtitles
+    """Transcribe a video or audio file, or all of them in a folder, to subtitles
 
+    For a folder, the subtitles are written next to each file; subfolders are not
+    searched. A file is skipped if it has NAME.zh-TW.srt (with --translate) or
+    NAME.srt (without). With --translate, an existing NAME.srt is translated
+    without transcribing again. A file that fails doesn't stop the others.
+
+    \b
     Examples:
         aitranscript transcribe video.mp4
         aitranscript transcribe audio.wav -o output.srt --model tiny
         aitranscript transcribe video.mp4 --format vtt --device cpu
         aitranscript transcribe video.mp4 --translate
+        aitranscript transcribe /mnt/d/films --translate
     """
 
     # Without --verbose, hide INFO messages because they break up the spinner
     set_log_level(logging.DEBUG if verbose else logging.WARNING)
 
-    try:
-        if output is None:
-            input_path = Path(input_file)
-            output = input_path.with_name(f"{input_path.stem}.{format}")
-            # It can be a subtitle file that came with the video.
-            if output.exists():
-                raise FileExistsError(
-                    f"{output} already exists. Use -o to replace it or to "
-                    f"choose another path."
-                )
+    is_folder = input_path.is_dir()
+    if is_folder and output:
+        raise click.BadOptionUsage(
+            "output",
+            "-o can't be used with a folder: the subtitles are written next to "
+            "each file.",
+        )
 
-        # Create configuration
+    all_done = True
+    try:
         config = PipelineConfig(
             asr=ASRConfig(
                 model_size=model,
@@ -230,31 +315,18 @@ def transcribe(
             else None,
             output_format=format,
         )
-
-        # Initialize pipeline
         pipeline = TranscriptionPipeline(config)
-
-        # Process with progress
-        with show_status(f"Transcribing {Path(input_file).name}...", quiet) as status:
-            result = pipeline.process(input_file, output, on_status=status)
-
-        # Report results
-        if result.success:
-            console.print("[green]✅ Success![/green]")
-            console.print(f"Output: {result.output_path}")
-            if result.translation_path:
-                console.print(f"Translation: {result.translation_path}")
-            console.print(f"Language: {result.language}")
-            console.print(f"Segments: {result.segment_count}")
-            console.print(f"Duration: {result.duration_seconds:.1f}s")
-            console.print(f"Processing time: {result.processing_time_seconds:.1f}s")
+        if is_folder:
+            all_done = transcribe_folder(pipeline, input_path, quiet)
         else:
-            console.print(f"[red]❌ Error: {escape(str(result.error))}[/red]")
-            raise click.Abort()
-
+            transcribe_file(pipeline, input_path, output, quiet)
     except Exception as e:
         console.print(f"[red]❌ Error: {escape(str(e))}[/red]")
         raise click.Abort() from e
+
+    # Outside the try, because the exception that click uses for this is caught.
+    if not all_done:
+        raise SystemExit(1)
 
 
 @cli.command("translate")
@@ -280,6 +352,7 @@ def translate_command(
 ):
     """Translate an SRT file to Traditional Chinese
 
+    \b
     Examples:
         aitranscript translate video.srt
         aitranscript translate video.srt -o /mnt/d/films/video.zh-TW.srt

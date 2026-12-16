@@ -4,6 +4,7 @@ Tests follow TDD RED phase - these tests will fail until
 transcription_pipeline.py is implemented.
 """
 
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from aitranscript.models.segment import TranscriptSegment
 from aitranscript.pipeline.transcription_pipeline import (
     PipelineResult,
     TranscriptionPipeline,
+    find_media_files,
     translate_file,
 )
 
@@ -253,73 +255,6 @@ class TestPipelineErrorHandling:
 # ============================================================================
 
 
-class TestPipelineBatchProcessing:
-    """Test batch processing functionality"""
-
-    def test_process_batch_multiple_files(self, sample_audio_wav, tmp_output_dir):
-        """Should process multiple files in batch"""
-        pipeline = TranscriptionPipeline(
-            PipelineConfig(asr=ASRConfig(model_size="tiny", device="cpu"))
-        )
-
-        # Create multiple input files (use same sample for testing)
-        input_files = [sample_audio_wav, sample_audio_wav, sample_audio_wav]
-
-        results = pipeline.process_batch(input_files, tmp_output_dir)
-
-        assert len(results) == 3
-        assert all(isinstance(r, PipelineResult) for r in results)
-
-    def test_process_batch_individual_results(self, sample_audio_wav, tmp_output_dir):
-        """Should return individual results for each file"""
-        pipeline = TranscriptionPipeline(
-            PipelineConfig(asr=ASRConfig(model_size="tiny", device="cpu"))
-        )
-
-        input_files = [sample_audio_wav, sample_audio_wav]
-        results = pipeline.process_batch(input_files, tmp_output_dir)
-
-        assert len(results) == 2
-        for result in results:
-            assert isinstance(result, PipelineResult)
-
-    def test_process_batch_continues_on_failure(self, sample_audio_wav, tmp_output_dir):
-        """Should continue processing even if one file fails"""
-        pipeline = TranscriptionPipeline(
-            PipelineConfig(asr=ASRConfig(model_size="tiny", device="cpu"))
-        )
-
-        # Mix valid and invalid files
-        input_files = [sample_audio_wav, "/nonexistent/file.wav", sample_audio_wav]
-
-        results = pipeline.process_batch(input_files, tmp_output_dir)
-
-        assert len(results) == 3
-        # At least the valid files should succeed
-        successful = [r for r in results if r.success]
-        assert len(successful) >= 1
-
-    def test_process_batch_creates_output_files(self, sample_audio_wav, tmp_output_dir):
-        """Should create separate output files for each input"""
-        pipeline = TranscriptionPipeline(
-            PipelineConfig(asr=ASRConfig(model_size="tiny", device="cpu"))
-        )
-
-        input_files = [sample_audio_wav, sample_audio_wav]
-        results = pipeline.process_batch(input_files, tmp_output_dir)
-
-        # Check that output files were created
-        # (may have same name, but that's OK for test)
-        for result in results:
-            if result.success:
-                assert result.output_path.exists()
-
-
-# ============================================================================
-# Group 5: Translation
-# ============================================================================
-
-
 @pytest.fixture
 def transcriber():
     """Replace the Transcriber with one that finds two lines of English"""
@@ -335,6 +270,118 @@ def transcriber():
             speech_seconds=2.5,
         )
         yield transcriber
+
+
+@pytest.fixture
+def media_folder(sample_audio_wav):
+    """Folder with the audio files a.wav and b.wav"""
+    folder = sample_audio_wav.parent / "media"
+    folder.mkdir()
+    for name in ["a.wav", "b.wav"]:
+        shutil.copy(sample_audio_wav, folder / name)
+    return folder
+
+
+class TestFindMediaFiles:
+    """Test the search for video and audio files in a folder"""
+
+    def test_finds_media_by_extension(self, tmp_path):
+        """Should find video and audio files by name, and nothing else"""
+        for name in ["b.mkv", "a.MP4", "c.mp3", "a.srt", "notes.txt"]:
+            (tmp_path / name).write_text("")
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "d.mp4").write_text("")
+        (tmp_path / "folder.mp4").mkdir()
+
+        assert find_media_files(tmp_path) == [
+            tmp_path / "a.MP4",
+            tmp_path / "b.mkv",
+            tmp_path / "c.mp3",
+        ]
+
+
+class TestPipelineBatchProcessing:
+    """Test processing several files with the subtitles next to each one"""
+
+    def test_writes_next_to_each_file(self, transcriber, media_folder):
+        """Should write NAME.srt next to each input and report the progress"""
+        statuses = []
+        items = TranscriptionPipeline().process_batch(
+            [media_folder / "a.wav", media_folder / "b.wav"], statuses.append
+        )
+
+        assert [(item.status, item.message) for item in items] == [
+            ("done", "a.srt"),
+            ("done", "b.srt"),
+        ]
+        assert "Hello." in (media_folder / "a.srt").read_text()
+        assert "Hello." in (media_folder / "b.srt").read_text()
+        assert statuses == [
+            "[1/2] a.wav: Transcribing...",
+            "[2/2] b.wav: Transcribing...",
+        ]
+
+    def test_skips_files_with_subtitles(self, transcriber, media_folder):
+        """Should not replace subtitles that exist, for example from the video"""
+        (media_folder / "a.srt").write_text("from the film")
+
+        items = TranscriptionPipeline().process_batch([media_folder / "a.wav"])
+
+        assert (items[0].status, items[0].message) == ("skipped", "a.srt exists")
+        assert (media_folder / "a.srt").read_text() == "from the film"
+        transcriber.assert_not_called()
+
+    def test_continues_after_a_failure(self, transcriber, media_folder):
+        """Should process the other files when one fails"""
+        items = TranscriptionPipeline().process_batch(
+            [media_folder / "missing.wav", media_folder / "a.wav"]
+        )
+
+        assert [item.status for item in items] == ["failed", "done"]
+        assert "not found" in items[0].message
+
+    def test_translation(self, transcriber, local_translation_config, media_folder):
+        """Should skip translated files and translate existing subtitles"""
+        (media_folder / "a.zh-TW.srt").write_text("翻譯過了")
+        (media_folder / "b.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHi.\n")
+        shutil.copy(media_folder / "a.wav", media_folder / "c.wav")
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config)
+        )
+
+        items = pipeline.process_batch(
+            [media_folder / name for name in ["a.wav", "b.wav", "c.wav"]]
+        )
+
+        assert [(item.status, item.message) for item in items] == [
+            ("skipped", "a.zh-TW.srt exists"),
+            ("done", "b.zh-TW.srt, from the existing b.srt"),
+            ("done", "c.srt, c.zh-TW.srt"),
+        ]
+        assert (media_folder / "a.zh-TW.srt").read_text() == "翻譯過了"
+        assert "譯文1" in (media_folder / "b.zh-TW.srt").read_text()
+        assert "譯文2" in (media_folder / "c.zh-TW.srt").read_text()
+        assert transcriber.return_value.transcribe.call_count == 1
+
+    def test_existing_vtt_is_not_translated(
+        self, transcriber, local_translation_config, media_folder
+    ):
+        """Should say that only SRT can be translated"""
+        (media_folder / "a.vtt").write_text("WEBVTT\n")
+        pipeline = TranscriptionPipeline(
+            PipelineConfig(translation=local_translation_config, output_format="vtt")
+        )
+
+        items = pipeline.process_batch([media_folder / "a.wav"])
+
+        assert items[0].status == "failed"
+        assert "only SRT" in items[0].message
+        assert not (media_folder / "a.zh-TW.vtt").exists()
+
+
+# ============================================================================
+# Group 5: Translation
+# ============================================================================
 
 
 class TestPipelineTranslation:

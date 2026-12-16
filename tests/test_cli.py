@@ -3,9 +3,22 @@
 Tests follow TDD RED phase - these tests will fail until cli/main.py is implemented.
 """
 
+import shutil
+
 from click.testing import CliRunner
 
 from aitranscript.cli.main import cli
+
+
+def fake_server_options(config):
+    """Return the options that select the fake llama-server"""
+    return [
+        "--llama-server",
+        str(config.server_path),
+        "--translation-model",
+        str(config.model_path),
+    ]
+
 
 # ============================================================================
 # Phase 4.1: CLI Core Tests
@@ -173,6 +186,18 @@ class TestTranscribeCommandBasic:
 
         assert result.exit_code != 0
 
+    def test_transcribe_failure(self, tmp_path):
+        """Should show the error once for a file that can't be decoded"""
+        broken = tmp_path / "broken.mp4"
+        broken.write_text("not a video")
+
+        result = CliRunner().invoke(
+            cli, ["transcribe", str(broken), "--model", "tiny", "--device", "cpu"]
+        )
+
+        assert result.exit_code != 0
+        assert result.output.count("Error") == 1
+
     def test_transcribe_cpu_device(self, sample_audio_wav, tmp_output_dir):
         """Should accept device parameter"""
         runner = CliRunner()
@@ -316,22 +341,14 @@ class TestTranscribeCommandAdvanced:
 class TestTranslate:
     """Test the translate command and the --translate option"""
 
-    def options(self, config):
-        """Return the options that select the fake llama-server"""
-        return [
-            "--llama-server",
-            str(config.server_path),
-            "--translation-model",
-            str(config.model_path),
-        ]
-
     def test_translate_default_output(self, local_translation_config, tmp_path):
         """Should write NAME.zh-TW.srt next to the input file"""
         source = tmp_path / "movie.srt"
         source.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n")
 
         result = CliRunner().invoke(
-            cli, ["translate", str(source), *self.options(local_translation_config)]
+            cli,
+            ["translate", str(source), *fake_server_options(local_translation_config)],
         )
 
         assert result.exit_code == 0, result.output
@@ -344,7 +361,8 @@ class TestTranslate:
         source.write_text("not a subtitle file")
 
         result = CliRunner().invoke(
-            cli, ["translate", str(source), *self.options(local_translation_config)]
+            cli,
+            ["translate", str(source), *fake_server_options(local_translation_config)],
         )
 
         assert result.exit_code != 0
@@ -360,10 +378,64 @@ class TestTranslate:
                 *("transcribe", str(sample_audio_wav), "--translate"),
                 *("-o", str(tmp_output_dir / "original.srt")),
                 *("--model", "tiny", "--device", "cpu"),
-                *self.options(local_translation_config),
+                *fake_server_options(local_translation_config),
             ],
         )
 
         assert result.exit_code == 0, result.output
         assert sample_audio_wav.with_name("sample_audio.zh-TW.srt").exists()
         assert "Translation:" in result.output
+
+
+# ============================================================================
+# Folders
+# ============================================================================
+
+
+class TestTranscribeFolder:
+    """Test transcribe with a folder instead of a file"""
+
+    def test_folder_with_translation(
+        self, local_translation_config, sample_audio_wav, tmp_path
+    ):
+        """Should process the new files, skip finished ones and show a summary"""
+        folder = tmp_path / "films"
+        folder.mkdir()
+        shutil.copy(sample_audio_wav, folder / "new.wav")
+        shutil.copy(sample_audio_wav, folder / "seen.wav")
+        (folder / "seen.zh-TW.srt").write_text("翻譯過了")
+        (folder / "broken.mp4").write_text("not a video")
+
+        result = CliRunner().invoke(
+            cli,
+            [
+                *("transcribe", str(folder), "--translate"),
+                *("--model", "tiny", "--device", "cpu"),
+                *fake_server_options(local_translation_config),
+            ],
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "1 done, 1 skipped, 1 failed" in result.output
+        assert (folder / "new.srt").exists()
+        assert (folder / "new.zh-TW.srt").exists()
+        assert (folder / "seen.zh-TW.srt").read_text() == "翻譯過了"
+        assert not (folder / "broken.srt").exists()
+
+    def test_folder_with_output(self, tmp_path):
+        """Should refuse -o, because each file gets its own subtitles"""
+        result = CliRunner().invoke(
+            cli, ["transcribe", str(tmp_path), "-o", str(tmp_path / "out.srt")]
+        )
+
+        assert result.exit_code == 2
+        assert "can't be used with a folder" in result.output
+
+    def test_folder_without_media(self, tmp_path):
+        """Should say that there is nothing to transcribe"""
+        (tmp_path / "notes.txt").write_text("")
+
+        result = CliRunner().invoke(cli, ["transcribe", str(tmp_path)])
+
+        assert result.exit_code != 0
+        assert "No video or audio files" in result.output

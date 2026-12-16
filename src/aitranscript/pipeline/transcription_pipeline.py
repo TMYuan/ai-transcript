@@ -6,7 +6,7 @@ Provides seamless workflow from video/audio input to subtitle output.
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional, Union
+from typing import Callable, Literal, Optional, Union
 
 from aitranscript.core.subtitle_generator import SubtitleGenerator
 from aitranscript.core.subtitle_reader import read_srt
@@ -15,18 +15,26 @@ from aitranscript.core.translator import TranslationError, Translator
 from aitranscript.models.config import PipelineConfig, TranslationConfig
 from aitranscript.models.segment import TranscriptSegment
 from aitranscript.utils.logger import get_logger
-from aitranscript.utils.validators import (
-    ensure_directory,
-    validate_input_file,
-    validate_output_path,
-)
+from aitranscript.utils.validators import validate_input_file, validate_output_path
 
 logger = get_logger(__name__)
 
 # Added to the name of the video, so that a video player finds the subtitles.
 TRANSLATION_SUFFIX = ".zh-TW"
 
+# The files that a folder is searched for. Other formats work too if FFmpeg can read
+# them, but they can only be given one by one.
+MEDIA_EXTENSIONS = frozenset(
+    {
+        *(".mp4", ".m4v", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm"),
+        *(".mpg", ".mpeg", ".ts"),
+        *(".wav", ".mp3", ".flac", ".aac", ".ogg", ".opus", ".m4a"),
+    }
+)
+
 StatusCallback = Callable[[str], None]
+
+BatchStatus = Literal["done", "skipped", "failed"]
 
 
 @dataclass
@@ -66,8 +74,45 @@ class PipelineResult:
     translation_path: Optional[Path] = None
 
 
+@dataclass
+class BatchItem:
+    """What happened to one file of a batch
+
+    Attributes:
+        input_path: The video or audio file
+        status: Whether it was processed, skipped or failed
+        message: The files written, the reason for skipping it, or the error
+        processing_time_seconds: Time taken to process it
+    """
+
+    input_path: Path
+    status: BatchStatus
+    message: str
+    processing_time_seconds: float
+
+
 class PipelineError(Exception):
     """Raised when pipeline processing fails"""
+
+
+def find_media_files(folder: Union[str, Path]) -> list[Path]:
+    """Return the video and audio files in a folder, without subfolders, by name"""
+    return sorted(
+        path
+        for path in Path(folder).iterdir()
+        if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS
+    )
+
+
+def default_subtitle_path(media_path: Union[str, Path], format: str) -> Path:
+    """Return the path next to the video for the subtitles in the original language
+
+    Example:
+        >>> default_subtitle_path("films/movie.mp4", "srt")
+        PosixPath('films/movie.srt')
+    """
+    media_path = Path(media_path)
+    return media_path.with_name(f"{media_path.stem}.{format}")
 
 
 def default_translation_path(media_path: Union[str, Path], format: str) -> Path:
@@ -276,45 +321,79 @@ class TranscriptionPipeline:
     def process_batch(
         self,
         input_paths: list[Union[str, Path]],
-        output_dir: Union[str, Path],
-    ) -> list[PipelineResult]:
-        """Process multiple files with model reuse
+        on_status: Optional[StatusCallback] = None,
+    ) -> list[BatchItem]:
+        """Process several files and write the subtitles next to each one
+
+        A file whose subtitles exist already is skipped. With a translation, existing
+        subtitles in the original language are translated instead of transcribing
+        again: they are from a run that stopped during the translation, or they came
+        with the video. A file that fails doesn't stop the others.
 
         With a translation, the models are loaded again for every file, because they
         don't fit on the GPU together.
 
         Args:
-            input_paths: List of video/audio files
-            output_dir: Directory for output subtitles
+            input_paths: Video or audio files
+            on_status: Called with a short text when the progress changes
 
         Returns:
-            List of PipelineResult (one per input)
-
-        Example:
-            >>> pipeline = TranscriptionPipeline()
-            >>> files = ["video1.mp4", "video2.mp4", "video3.mp4"]
-            >>> results = pipeline.process_batch(files, "output_dir")
-            >>> successful = [r for r in results if r.success]
-            >>> print(f"{len(successful)}/{len(results)} succeeded")
+            One BatchItem per input, in the same order
         """
-        output_dir = ensure_directory(output_dir)
-        results = []
-
         logger.info(f"Batch processing {len(input_paths)} files...")
+        items = []
 
-        for i, input_path in enumerate(input_paths, 1):
-            logger.info(f"[{i}/{len(input_paths)}] Processing {input_path}")
+        for number, input_path in enumerate(input_paths, 1):
+            input_path = Path(input_path)
+            logger.info(f"[{number}/{len(input_paths)}] Processing {input_path}")
+            prefix = f"[{number}/{len(input_paths)}] {input_path.name}: "
 
-            # Determine output filename
-            input_name = Path(input_path).stem
-            output_name = f"{input_name}.{self.config.output_format}"
-            output_path = output_dir / output_name
+            def show_status(text: str, prefix: str = prefix) -> None:
+                if on_status:
+                    on_status(prefix + text)
 
-            # Process single file
-            result = self.process(input_path, output_path)
-            results.append(result)
+            start_time = time.time()
+            status, message = self._process_batch_file(input_path, show_status)
+            items.append(
+                BatchItem(input_path, status, message, time.time() - start_time)
+            )
 
-        successful = sum(r.success for r in results)
-        logger.info(f"Batch complete: {successful}/{len(results)} succeeded")
+        done = sum(item.status == "done" for item in items)
+        logger.info(f"Batch complete: {done}/{len(items)} done")
+        return items
 
-        return results
+    def _process_batch_file(
+        self, input_path: Path, on_status: StatusCallback
+    ) -> tuple[BatchStatus, str]:
+        """Process one file of a batch, unless its subtitles exist
+
+        Returns:
+            The status and the message for the BatchItem
+        """
+        format = self.config.output_format
+        original = default_subtitle_path(input_path, format)
+        translation = None
+        if self.config.translation:
+            translation = default_translation_path(input_path, format)
+            if translation.exists():
+                return "skipped", f"{translation.name} exists"
+
+        if not original.exists():
+            on_status("Transcribing...")
+            result = self.process(input_path, original, on_status)
+            if not result.success:
+                return "failed", str(result.error)
+            names = [original.name] + ([translation.name] if translation else [])
+            return "done", ", ".join(names)
+
+        if translation is None:
+            return "skipped", f"{original.name} exists"
+        # read_srt() can't read the other format.
+        if format != "srt":
+            return "failed", f"{original.name} exists, but only SRT can be translated"
+        try:
+            translate_file(original, translation, self.config.translation, on_status)
+        except Exception as e:
+            logger.error(f"Translation of {original} failed: {e}")
+            return "failed", str(e)
+        return "done", f"{translation.name}, from the existing {original.name}"

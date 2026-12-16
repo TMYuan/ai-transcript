@@ -2,14 +2,27 @@
 
 Newest first. Code facts are in the code and README; this file holds results, decisions and the next step.
 
-## 2026-12-14: feature ideas, none started
+## 2026-12-16: many videos in one command
 
-Suggested to the user, who wants to keep the list for later. Best first. Ask before starting one.
+`transcribe FOLDER [--translate]` processes the video and audio files of a folder (item 1 below). Decided with the
+user:
 
-1. **Many videos in one command:** `transcribe FOLDER --translate` for all videos in a folder, without subfolders. Skip
-   videos that already have `NAME.zh-TW.srt`, continue if one fails, show a summary at the end. `process_batch()` exists,
-   but the command line does not use it. It writes into one output folder, not next to each video, and with a translation
-   it loads both models again for every file.
+- An existing `NAME.srt` without `NAME.zh-TW.srt` is translated, not transcribed again. It can be from a run that
+  stopped during the translation, or it came with the video; both are good sources, and it is never replaced.
+  Only SRT: with `--format vtt`, such a file fails, because there is no VTT reader.
+- Audio files are included. The folder is searched only for the extensions in `MEDIA_EXTENSIONS`.
+- Each file is transcribed and translated before the next one starts, so the first film is ready after about 19 min.
+  The models are loaded again for every file, which costs seconds per file. Not worth changing.
+
+Tested with `test.mp4` (70 s) on the GPU: transcribe and translate 42 s, translate the existing `NAME.srt` 28 s.
+Ctrl+C during the translation stops the run and `llama-server`.
+
+## 2026-12-14: feature ideas
+
+Suggested to the user, who wants to keep the list for later. Best first. Ask before starting one. Item 1 is done
+(2026-12-16, see above).
+
+1. **Many videos in one command:** done on 2026-12-16.
 2. **Name list:** a text file with lines such as `Barbara = 芭芭拉`, used as hint words for Whisper (faster-whisper has
    `hotwords` and `initial_prompt`) and in the translation prompt. For names that are recognized wrongly or translated in
    different ways. Not tested how much it helps.

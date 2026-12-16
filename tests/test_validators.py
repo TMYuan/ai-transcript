@@ -9,7 +9,6 @@ import pytest
 
 from aitranscript.utils.validators import (
     ValidationError,
-    ensure_directory,
     validate_input_file,
     validate_output_path,
 )
@@ -75,33 +74,3 @@ class TestValidateOutputPath:
         result = validate_output_path(existing_file, overwrite=True)
         assert isinstance(result, Path)
         assert result == existing_file.resolve()
-
-
-class TestEnsureDirectory:
-    """Test directory creation utility"""
-
-    def test_ensure_directory_creates_new(self, tmp_path):
-        """Should create new directory"""
-        new_dir = tmp_path / "new_directory"
-        result = ensure_directory(new_dir)
-        assert result.exists()
-        assert result.is_dir()
-        assert result == new_dir
-
-    def test_ensure_directory_idempotent(self, tmp_path):
-        """Should not fail if directory already exists"""
-        existing_dir = tmp_path / "existing"
-        existing_dir.mkdir()
-
-        result = ensure_directory(existing_dir)
-        assert result.exists()
-        assert result.is_dir()
-
-    def test_ensure_directory_nested(self, tmp_path):
-        """Should create nested directories"""
-        nested_dir = tmp_path / "level1" / "level2" / "level3"
-        result = ensure_directory(nested_dir)
-        assert result.exists()
-        assert result.is_dir()
-        assert (tmp_path / "level1").exists()
-        assert (tmp_path / "level1" / "level2").exists()

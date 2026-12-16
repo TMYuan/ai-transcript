@@ -61,6 +61,9 @@ uv run aitranscript transcribe video.mp4 --language zh
 
 # Also translate to Traditional Chinese, into video.zh-TW.srt next to the video
 uv run aitranscript transcribe video.mp4 --translate
+
+# All videos in a folder, skipping the ones that are finished
+uv run aitranscript transcribe /mnt/d/films --translate
 ```
 
 ## CLI Usage
@@ -68,14 +71,16 @@ uv run aitranscript transcribe video.mp4 --translate
 ### Transcribe Command
 
 ```bash
-uv run aitranscript transcribe [OPTIONS] INPUT_FILE
+uv run aitranscript transcribe [OPTIONS] INPUT
 ```
+
+`INPUT` is a video or audio file, or a folder of them (see [A folder of videos](#a-folder-of-videos)).
 
 **Options:**
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `-o, --output PATH` | Output subtitle file path; an existing file is replaced | `NAME.srt` next to the video; stops if it already exists |
+| `-o, --output PATH` | Output subtitle file path; an existing file is replaced. Not for a folder | `NAME.srt` next to the video; stops if it already exists |
 | `--model MODEL` | Whisper model size: tiny, base, small, medium, large, turbo | turbo |
 | `--device DEVICE` | Compute device: cuda, cpu | cuda |
 | `--format FORMAT` | Subtitle format: srt, vtt | srt |
@@ -100,6 +105,20 @@ uv run aitranscript transcribe video.mp4 --quiet -o output.srt
 # Verbose output for debugging
 uv run aitranscript transcribe video.mp4 --verbose
 ```
+
+### A folder of videos
+
+```bash
+uv run aitranscript transcribe /mnt/d/films --translate
+```
+
+This processes the video and audio files in the folder one after another, in name order; subfolders are not searched.
+The subtitles are written next to each file, as for a single file. A file is skipped if it is finished: it has
+`NAME.zh-TW.srt` with `--translate`, or `NAME.srt` without it. With `--translate`, an existing `NAME.srt` is
+translated without transcribing again, for example after a run that stopped during the translation. It is never
+replaced. A file that fails doesn't stop the others.
+
+At the end, a table shows what happened to each file. The exit code is 1 if a file failed. Ctrl+C stops the whole run.
 
 ### Translation
 
@@ -144,10 +163,11 @@ uv run aitranscript --version
 
 ## Supported Formats
 
-**Video:** MP4, AVI, MKV, MOV, FLV, WMV, WebM
-**Audio:** WAV, MP3, FLAC, AAC, OGG, M4A
+**Video:** MP4, M4V, AVI, MKV, MOV, FLV, WMV, WebM, MPG, MPEG, TS
+**Audio:** WAV, MP3, FLAC, AAC, OGG, Opus, M4A
 
-Other formats work too if FFmpeg's libraries can read them (they are included).
+Other formats work too if FFmpeg's libraries can read them (they are included), but only as a single file: a folder
+is searched only for the formats above.
 
 ## Project Structure
 

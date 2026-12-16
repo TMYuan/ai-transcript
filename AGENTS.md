@@ -12,6 +12,7 @@ See the top of [NOTES.md](NOTES.md).
 uv sync --extra dev                              # setup
 uv run aitranscript transcribe video.mp4         # writes video.srt next to the video
 uv run aitranscript transcribe video.mp4 --translate   # also writes video.zh-TW.srt there
+uv run aitranscript transcribe FOLDER --translate      # every video in FOLDER, skips finished ones
 uv run aitranscript translate video.srt          # translate again without transcribing
 uv run --extra dev ruff format . && uv run --extra dev ruff check --fix . && uv run --extra dev pytest   # verify, ~50 s
 ```

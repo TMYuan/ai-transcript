@@ -67,21 +67,3 @@ def validate_output_path(
         path.parent.mkdir(parents=True, exist_ok=True)
 
     return path
-
-
-def ensure_directory(path: Union[str, Path]) -> Path:
-    """Ensure directory exists, creating if needed
-
-    Args:
-        path: Directory path to create
-
-    Returns:
-        Path: Path to the created/existing directory
-
-    Example:
-        >>> ensure_directory("output/subtitles")
-        PosixPath('/absolute/path/to/output/subtitles')
-    """
-    path = Path(path)
-    path.mkdir(parents=True, exist_ok=True)
-    return path
