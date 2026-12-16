@@ -37,6 +37,13 @@ times are wrong. If one is running, wait or ask, and never stop it.
 - `NOTES.md`: measurements, decisions, known limits. Read it before changing speed, batching, clip cutting or the
   translation prompt.
 
+## Commits
+
+Commits: push. After the verify command passes and the work is committed (global Commits rule), push to
+`origin master` without asking. The repo is public, so check the new commits first (`git diff origin/master..HEAD`):
+no secret-looking files or keys, no personal paths such as `/home/...` or `/mnt/c/Users/...`, and no videos or other
+large files. If something looks wrong, ask instead. Never force-push, amend or rebase.
+
 <!-- ruff-claude-hook-start -->
 
 # Ruff Hook - Instructions for Coding Agents
